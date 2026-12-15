@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="invoices" path="invoices/" />
+    <cache-path name="upi_qr" path="upi_qr/" />
+    <cache-path name="exports" path="exports/" />
+    <cache-path name="receipts" path="receipts/" />
+    <cache-path name="ledgers" path="ledgers/" />
+</paths>

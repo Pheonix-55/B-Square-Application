@@ -1,0 +1,676 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMemberKey(key) {
+      return key is string && key.size() >= 3 && key.size() <= 120 &&
+             key.matches('^[a-zA-Z0-9._%+\\-@]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isOptionalIsoDate(val) {
+      return val is string && (val.size() == 0 || (val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function isNonNegMoney(val) {
+      return val is int && val >= 0 && val <= 999999999999;
+    }
+
+    // --- Verified Identity & Multi-User Workspace RBAC Helpers ---
+    function hasVerifiedEmail() {
+      return request.auth != null &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return hasVerifiedEmail() &&
+             request.auth.token.email.lower() == 'balathegreat5599@gmail.com';
+    }
+
+    function hasActiveEmailRole(ownerId, allowedRoles) {
+      return hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/users/$(ownerId)/teamMembers/$(request.auth.token.email.lower())) &&
+             get(/databases/$(database)/documents/users/$(ownerId)/teamMembers/$(request.auth.token.email.lower())).data.active == true &&
+             get(/databases/$(database)/documents/users/$(ownerId)/teamMembers/$(request.auth.token.email.lower())).data.role in allowedRoles;
+    }
+
+    function hasWorkspaceRole(ownerId, allowedRoles) {
+      return isOwner(ownerId) ||
+             isSuperAdmin() ||
+             hasActiveEmailRole(ownerId, allowedRoles);
+    }
+
+    function isWorkspaceAdmin(ownerId) {
+      return hasWorkspaceRole(ownerId, ['ADMIN']);
+    }
+
+    function isWorkspaceMember(ownerId) {
+      return hasWorkspaceRole(ownerId, ['ADMIN', 'ACCOUNTANT', 'MANAGER', 'STAFF', 'VIEWER']);
+    }
+
+    function canManageBilling(ownerId) {
+      return hasWorkspaceRole(ownerId, ['ADMIN', 'ACCOUNTANT', 'MANAGER']);
+    }
+
+    function canRecordPayments(ownerId) {
+      return hasWorkspaceRole(ownerId, ['ADMIN', 'ACCOUNTANT']);
+    }
+
+    function canSubmitExpense(ownerId) {
+      return hasWorkspaceRole(ownerId, ['ADMIN', 'ACCOUNTANT', 'MANAGER', 'STAFF']);
+    }
+
+    // --- Entity Validation Blueprints ---
+
+    function isValidFirmProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.firmName is string && data.firmName.size() >= 1 && data.firmName.size() <= 120 &&
+             data.subtitle is string && data.subtitle.size() <= 100 &&
+             data.partnerName is string && data.partnerName.size() <= 100 &&
+             data.membershipNo is string && data.membershipNo.size() <= 40 &&
+             data.frn is string && data.frn.size() <= 40 &&
+             data.gstin is string && data.gstin.size() <= 20 &&
+             data.pan is string && data.pan.size() <= 20 &&
+             data.address is string && data.address.size() <= 300 &&
+             data.stateName is string && data.stateName.size() <= 60 &&
+             data.stateCode is string && data.stateCode.size() <= 5 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.email is string && data.email.size() <= 120 &&
+             data.bankName is string && data.bankName.size() <= 100 &&
+             data.accountNo is string && data.accountNo.size() <= 40 &&
+             data.ifscCode is string && data.ifscCode.size() <= 20 &&
+             data.upiId is string && data.upiId.size() <= 100 &&
+             data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 30 &&
+             data.nextInvoiceNumber is int && data.nextInvoiceNumber >= 1 && data.nextInvoiceNumber <= 999999 &&
+             data.defaultGstPercent is int && data.defaultGstPercent >= 0 && data.defaultGstPercent <= 28 &&
+             data.defaultPaymentTerms is string && data.defaultPaymentTerms.size() <= 200 &&
+             data.gstEnabled is bool &&
+             (!('autoEmailOnIssue' in data) || data.autoEmailOnIssue is bool) &&
+             (!('defaultReminderEnabled' in data) || data.defaultReminderEnabled is bool) &&
+             (!('defaultReminderIntervalDays' in data) || (data.defaultReminderIntervalDays is int && data.defaultReminderIntervalDays >= 1 && data.defaultReminderIntervalDays <= 30)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClient(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+             data.entityType is string && data.entityType in ['PRIVATE_LIMITED', 'LLP', 'PARTNERSHIP', 'PROPRIETORSHIP', 'INDIVIDUAL', 'TRUST', 'OTHER'] &&
+             data.contactPerson is string && data.contactPerson.size() <= 100 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.email is string && data.email.size() <= 120 &&
+             data.address is string && data.address.size() <= 300 &&
+             data.gstin is string && data.gstin.size() <= 20 &&
+             data.pan is string && data.pan.size() <= 20 &&
+             data.stateName is string && data.stateName.size() <= 60 &&
+             data.stateCode is string && data.stateCode.size() <= 5 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvoice(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 50 &&
+             data.invoiceType is string && data.invoiceType in ['TAX_INVOICE', 'BILL_OF_SUPPLY'] &&
+             data.clientId is string && isValidId(data.clientId) &&
+             data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 150 &&
+             (!('clientEmail' in data) || (data.clientEmail is string && data.clientEmail.size() <= 120)) &&
+             data.clientGstin is string && data.clientGstin.size() <= 20 &&
+             data.clientPan is string && data.clientPan.size() <= 20 &&
+             data.clientAddress is string && data.clientAddress.size() <= 300 &&
+             data.clientStateName is string && data.clientStateName.size() <= 60 &&
+             data.clientStateCode is string && data.clientStateCode.size() <= 5 &&
+             data.financialYear is string && data.financialYear.size() <= 30 &&
+             isValidIsoDate(data.issueDate) &&
+             isValidIsoDate(data.dueDate) &&
+             data.taxMode is string && data.taxMode in ['INTRA_STATE', 'INTER_STATE', 'NON_GST'] &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 25 && data.items[0] is map &&
+             (!('discountPaise' in data) || isNonNegMoney(data.discountPaise)) &&
+             isNonNegMoney(data.subtotalPaise) &&
+             isNonNegMoney(data.cgstPaise) &&
+             isNonNegMoney(data.sgstPaise) &&
+             isNonNegMoney(data.igstPaise) &&
+             isNonNegMoney(data.totalTaxPaise) &&
+             isNonNegMoney(data.grandTotalPaise) &&
+             isNonNegMoney(data.amountPaidPaise) &&
+             isNonNegMoney(data.tdsDeductedPaise) &&
+             (data.amountPaidPaise + data.tdsDeductedPaise) <= data.grandTotalPaise &&
+             data.status is string && data.status in ['DRAFT', 'ISSUED', 'PARTIALLY_PAID', 'PAID', 'CANCELLED'] &&
+             data.notes is string && data.notes.size() <= 500 &&
+             (!('reminderEnabled' in data) || data.reminderEnabled is bool) &&
+             (!('reminderIntervalDays' in data) || (data.reminderIntervalDays is int && data.reminderIntervalDays >= 1 && data.reminderIntervalDays <= 30)) &&
+             (!('initialEmailSentDate' in data) || isOptionalIsoDate(data.initialEmailSentDate)) &&
+             (!('lastReminderSentDate' in data) || isOptionalIsoDate(data.lastReminderSentDate)) &&
+             (!('reminderCount' in data) || (data.reminderCount is int && data.reminderCount >= 0 && data.reminderCount <= 1000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPaymentRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.invoiceId is string && isValidId(data.invoiceId) &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 50 &&
+             data.clientId is string && isValidId(data.clientId) &&
+             data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 150 &&
+             isNonNegMoney(data.amountReceivedPaise) &&
+             isNonNegMoney(data.tdsDeductedPaise) &&
+             (data.amountReceivedPaise + data.tdsDeductedPaise) > 0 &&
+             data.paymentMode is string && data.paymentMode in ['NEFT_RTGS', 'UPI', 'IMPS', 'CHEQUE', 'BANK_TRANSFER', 'CASH'] &&
+             data.referenceNo is string && data.referenceNo.size() <= 80 &&
+             isValidIsoDate(data.paymentDate) &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpense(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.category is string && data.category in ['OFFICE_OVERHEAD', 'CLIENT_DISBURSEMENT', 'STATUTORY_FEE', 'TRAVEL', 'SOFTWARE_TOOLS', 'STAFF_WELFARE', 'UTILITIES', 'OTHER'] &&
+             data.vendorName is string && data.vendorName.size() <= 120 &&
+             data.clientId is string && data.clientId.size() <= 128 &&
+             data.clientName is string && data.clientName.size() <= 150 &&
+             isNonNegMoney(data.amountPaise) && data.amountPaise > 0 &&
+             isNonNegMoney(data.gstPaise) && data.gstPaise <= data.amountPaise &&
+             isValidIsoDate(data.expenseDate) &&
+             data.paymentMode is string && data.paymentMode in ['NEFT_RTGS', 'UPI', 'IMPS', 'CHEQUE', 'BANK_TRANSFER', 'CASH'] &&
+             data.referenceNo is string && data.referenceNo.size() <= 80 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.status is string && data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128 &&
+             data.submittedByName is string && data.submittedByName.size() <= 100 &&
+             data.submittedByEmail is string && data.submittedByEmail.size() <= 120 &&
+             data.reviewedByUid is string && data.reviewedByUid.size() <= 128 &&
+             data.reviewedByName is string && data.reviewedByName.size() <= 100 &&
+             isOptionalIsoDate(data.reviewedDate) &&
+             data.approvalNotes is string && data.approvalNotes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTeamMember(data, userId, memberKey) {
+      return data.workspaceOwnerId is string && data.workspaceOwnerId == userId &&
+             data.memberKey is string && data.memberKey == memberKey && isValidMemberKey(data.memberKey) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() <= 120 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             (data.email.size() >= 3 || data.phone.size() >= 7) &&
+             data.role is string && data.role in ['ADMIN', 'ACCOUNTANT', 'MANAGER', 'STAFF', 'VIEWER'] &&
+             data.active is bool &&
+             data.addedByUid is string && data.addedByUid.size() >= 1 && data.addedByUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMemberInvite(data) {
+      return data.workspaceOwnerId is string && isValidId(data.workspaceOwnerId) &&
+             data.memberKey is string && isValidMemberKey(data.memberKey) &&
+             data.firmName is string && data.firmName.size() >= 1 && data.firmName.size() <= 120 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.role is string && data.role in ['ADMIN', 'ACCOUNTANT', 'MANAGER', 'STAFF', 'VIEWER'] &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserSecurityConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.totpEnabled is bool &&
+             data.totpSecret is string && data.totpSecret.size() <= 128 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecurringRetainer(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.clientId is string && isValidId(data.clientId) &&
+             data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 150 &&
+             data.clientEmail is string && data.clientEmail.size() <= 120 &&
+             data.frequency is string && data.frequency in ['MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY'] &&
+             isValidIsoDate(data.nextRunDate) &&
+             isOptionalIsoDate(data.lastGeneratedDate) &&
+             data.dueDays is int && data.dueDays >= 0 && data.dueDays <= 90 &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 15 && data.items[0] is map &&
+             isNonNegMoney(data.subtotalPaise) && data.subtotalPaise > 0 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.active is bool &&
+             data.generatedCount is int && data.generatedCount >= 0 && data.generatedCount <= 10000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules (Workspace-Scoped Subcollections with RBAC) ---
+
+    match /users/{userId}/firmProfile/{profileId} {
+      allow get: if isWorkspaceMember(userId) && isValidId(profileId);
+      allow list: if isWorkspaceMember(userId);
+
+      allow create: if isWorkspaceAdmin(userId) &&
+                       isValidId(profileId) &&
+                       profileId == 'default' &&
+                       incoming().keys().hasAll([
+                         'userId', 'firmName', 'subtitle', 'partnerName', 'membershipNo', 'frn',
+                         'gstin', 'pan', 'address', 'stateName', 'stateCode', 'phone', 'email',
+                         'bankName', 'accountNo', 'ifscCode', 'upiId', 'invoicePrefix',
+                         'nextInvoiceNumber', 'defaultGstPercent', 'defaultPaymentTerms',
+                         'gstEnabled', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmName', 'subtitle', 'partnerName', 'membershipNo', 'frn',
+                         'gstin', 'pan', 'address', 'stateName', 'stateCode', 'phone', 'email',
+                         'bankName', 'accountNo', 'ifscCode', 'upiId', 'invoicePrefix',
+                         'nextInvoiceNumber', 'defaultGstPercent', 'defaultPaymentTerms',
+                         'gstEnabled', 'autoEmailOnIssue', 'defaultReminderEnabled',
+                         'defaultReminderIntervalDays', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFirmProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(profileId) &&
+                       isValidFirmProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Billing roles increment next invoice serial counter on issue
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['nextInvoiceNumber', 'updatedAt']) &&
+                          canManageBilling(userId)) ||
+                         // Action 2: Admin updates firm profile settings
+                         (incoming().diff(existing()).affectedKeys().hasOnly([
+                            'firmName', 'subtitle', 'partnerName', 'membershipNo', 'frn',
+                            'gstin', 'pan', 'address', 'stateName', 'stateCode', 'phone', 'email',
+                            'bankName', 'accountNo', 'ifscCode', 'upiId', 'invoicePrefix',
+                            'nextInvoiceNumber', 'defaultGstPercent', 'defaultPaymentTerms',
+                            'gstEnabled', 'autoEmailOnIssue', 'defaultReminderEnabled',
+                            'defaultReminderIntervalDays', 'updatedAt'
+                          ]) &&
+                          isWorkspaceAdmin(userId))
+                       );
+
+      allow delete: if false;
+    }
+
+    match /users/{userId}/clients/{clientId} {
+      allow get: if isWorkspaceMember(userId) && isValidId(clientId);
+      allow list: if isWorkspaceMember(userId);
+
+      allow create: if canManageBilling(userId) &&
+                       isValidId(clientId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'entityType', 'contactPerson', 'phone', 'email',
+                         'address', 'gstin', 'pan', 'stateName', 'stateCode', 'notes',
+                         'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'entityType', 'contactPerson', 'phone', 'email',
+                         'address', 'gstin', 'pan', 'stateName', 'stateCode', 'notes',
+                         'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidClient(incoming(), userId);
+
+      allow update: if canManageBilling(userId) &&
+                       isValidId(clientId) &&
+                       isValidClient(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Update client details
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'entityType', 'contactPerson', 'phone', 'email',
+                           'address', 'gstin', 'pan', 'stateName', 'stateCode', 'notes',
+                           'active', 'updatedAt'
+                         ]) ||
+                         // Action 2: Toggle active/archive status
+                         incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+                       );
+
+      allow delete: if canRecordPayments(userId) && isValidId(clientId);
+    }
+
+    match /users/{userId}/invoices/{invoiceId} {
+      allow get: if isWorkspaceMember(userId) && isValidId(invoiceId);
+      allow list: if isWorkspaceMember(userId);
+
+      allow create: if canManageBilling(userId) &&
+                       isValidId(invoiceId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'invoiceNumber', 'invoiceType', 'clientId', 'clientName',
+                         'clientGstin', 'clientPan', 'clientAddress', 'clientStateName',
+                         'clientStateCode', 'financialYear', 'issueDate', 'dueDate', 'taxMode',
+                         'items', 'subtotalPaise', 'cgstPaise', 'sgstPaise', 'igstPaise',
+                         'totalTaxPaise', 'grandTotalPaise', 'amountPaidPaise',
+                         'tdsDeductedPaise', 'status', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'invoiceNumber', 'invoiceType', 'clientId', 'clientName',
+                         'clientEmail', 'clientGstin', 'clientPan', 'clientAddress', 'clientStateName',
+                         'clientStateCode', 'financialYear', 'issueDate', 'dueDate', 'taxMode',
+                         'items', 'discountPaise', 'subtotalPaise', 'cgstPaise', 'sgstPaise', 'igstPaise',
+                         'totalTaxPaise', 'grandTotalPaise', 'amountPaidPaise',
+                         'tdsDeductedPaise', 'status', 'notes', 'reminderEnabled',
+                         'reminderIntervalDays', 'initialEmailSentDate', 'lastReminderSentDate',
+                         'reminderCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidInvoice(incoming(), userId) &&
+                       incoming().status in ['DRAFT', 'ISSUED'] &&
+                       incoming().amountPaidPaise == 0 &&
+                       incoming().tdsDeductedPaise == 0 &&
+                       exists(/databases/$(database)/documents/users/$(userId)/clients/$(incoming().clientId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(invoiceId) &&
+                       isValidInvoice(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       // Terminal state lock: CANCELLED and PAID invoices are immutable
+                       !(existing().status in ['CANCELLED', 'PAID']) && (
+                         // Action 1: Edit draft or unpaid issued invoice
+                         (existing().status in ['DRAFT', 'ISSUED'] &&
+                          existing().amountPaidPaise == 0 &&
+                          existing().tdsDeductedPaise == 0 &&
+                          incoming().status in ['DRAFT', 'ISSUED'] &&
+                          incoming().amountPaidPaise == 0 &&
+                          incoming().tdsDeductedPaise == 0 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'invoiceNumber', 'invoiceType', 'clientId', 'clientName',
+                            'clientEmail', 'clientGstin', 'clientPan', 'clientAddress',
+                            'clientStateName', 'clientStateCode', 'financialYear',
+                            'issueDate', 'dueDate', 'taxMode', 'items', 'discountPaise', 'subtotalPaise',
+                            'cgstPaise', 'sgstPaise', 'igstPaise', 'totalTaxPaise',
+                            'grandTotalPaise', 'status', 'notes', 'reminderEnabled',
+                            'reminderIntervalDays', 'updatedAt'
+                          ]) &&
+                          canManageBilling(userId)) ||
+                         // Action 2: Issue a draft invoice
+                         (existing().status == 'DRAFT' &&
+                          incoming().status == 'ISSUED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                          canManageBilling(userId)) ||
+                         // Action 3: Apply payment / TDS settlement update (Admin & Accountant only)
+                         (existing().status in ['ISSUED', 'PARTIALLY_PAID'] &&
+                          incoming().status in ['PARTIALLY_PAID', 'PAID'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'amountPaidPaise', 'tdsDeductedPaise', 'status', 'reminderEnabled', 'updatedAt'
+                          ]) &&
+                          canRecordPayments(userId)) ||
+                         // Action 4: Cancel an unpaid draft or issued invoice
+                         (existing().status in ['DRAFT', 'ISSUED'] &&
+                          existing().amountPaidPaise == 0 &&
+                          existing().tdsDeductedPaise == 0 &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reminderEnabled', 'updatedAt']) &&
+                          canRecordPayments(userId)) ||
+                         // Action 5: Log invoice email dispatch, reminder email sent, or update reminder settings
+                         (existing().status in ['DRAFT', 'ISSUED', 'PARTIALLY_PAID'] &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'clientEmail', 'reminderEnabled', 'reminderIntervalDays',
+                            'initialEmailSentDate', 'lastReminderSentDate', 'reminderCount', 'updatedAt'
+                          ]) &&
+                          canManageBilling(userId))
+                       );
+
+      allow delete: if canRecordPayments(userId) &&
+                       isValidId(invoiceId) &&
+                       existing().status in ['DRAFT', 'CANCELLED'] &&
+                       existing().amountPaidPaise == 0 &&
+                       existing().tdsDeductedPaise == 0;
+    }
+
+    match /users/{userId}/payments/{paymentId} {
+      allow get: if isWorkspaceMember(userId) && isValidId(paymentId);
+      allow list: if isWorkspaceMember(userId);
+
+      allow create: if canRecordPayments(userId) &&
+                       isValidId(paymentId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'invoiceId', 'invoiceNumber', 'clientId', 'clientName',
+                         'amountReceivedPaise', 'tdsDeductedPaise', 'paymentMode',
+                         'referenceNo', 'paymentDate', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'invoiceId', 'invoiceNumber', 'clientId', 'clientName',
+                         'amountReceivedPaise', 'tdsDeductedPaise', 'paymentMode',
+                         'referenceNo', 'paymentDate', 'notes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPaymentRecord(incoming(), userId) &&
+                       exists(/databases/$(database)/documents/users/$(userId)/invoices/$(incoming().invoiceId));
+
+      // Payment receipts are immutable accounting ledger entries
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow get: if isWorkspaceMember(userId) && isValidId(expenseId);
+      allow list: if isWorkspaceMember(userId);
+
+      allow create: if canSubmitExpense(userId) &&
+                       isValidId(expenseId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'category', 'vendorName', 'clientId', 'clientName',
+                         'amountPaise', 'gstPaise', 'expenseDate', 'paymentMode', 'referenceNo',
+                         'notes', 'status', 'submittedByUid', 'submittedByName', 'submittedByEmail',
+                         'reviewedByUid', 'reviewedByName', 'reviewedDate', 'approvalNotes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'category', 'vendorName', 'clientId', 'clientName',
+                         'amountPaise', 'gstPaise', 'expenseDate', 'paymentMode', 'referenceNo',
+                         'notes', 'status', 'submittedByUid', 'submittedByName', 'submittedByEmail',
+                         'reviewedByUid', 'reviewedByName', 'reviewedDate', 'approvalNotes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidExpense(incoming(), userId) &&
+                       incoming().submittedByUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().reviewedByUid == '' &&
+                       incoming().reviewedDate == '';
+
+      allow update: if isSignedIn() &&
+                       isValidId(expenseId) &&
+                       isValidExpense(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().submittedByUid == existing().submittedByUid &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Submitter or Admin edits a PENDING expense (cannot self-approve)
+                         (existing().status == 'PENDING' &&
+                          incoming().status == 'PENDING' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'category', 'vendorName', 'clientId', 'clientName',
+                            'amountPaise', 'gstPaise', 'expenseDate', 'paymentMode',
+                            'referenceNo', 'notes', 'updatedAt'
+                          ]) &&
+                          (existing().submittedByUid == request.auth.uid || isWorkspaceAdmin(userId))) ||
+                         // Action 2: Admin approves or rejects an expense (strictly ADMIN only)
+                         (existing().status == 'PENDING' &&
+                          incoming().status in ['APPROVED', 'REJECTED'] &&
+                          incoming().reviewedByUid == request.auth.uid &&
+                          incoming().reviewedDate.size() == 10 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'reviewedByUid', 'reviewedByName', 'reviewedDate',
+                            'approvalNotes', 'updatedAt'
+                          ]) &&
+                          isWorkspaceAdmin(userId)) ||
+                         // Action 3: Admin re-opens a rejected expense back to PENDING for correction
+                         (existing().status == 'REJECTED' &&
+                          incoming().status == 'PENDING' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'reviewedByUid', 'reviewedByName', 'reviewedDate',
+                            'approvalNotes', 'updatedAt'
+                          ]) &&
+                          isWorkspaceAdmin(userId))
+                       );
+
+      allow delete: if isValidId(expenseId) &&
+                       existing().status == 'PENDING' &&
+                       (isWorkspaceAdmin(userId) || existing().submittedByUid == request.auth.uid);
+    }
+
+    match /users/{userId}/teamMembers/{memberKey} {
+      allow get: if isWorkspaceMember(userId) && isValidMemberKey(memberKey);
+      allow list: if isWorkspaceMember(userId);
+
+      allow create: if isWorkspaceAdmin(userId) &&
+                       isValidMemberKey(memberKey) &&
+                       incoming().keys().hasAll([
+                         'workspaceOwnerId', 'memberKey', 'displayName', 'email', 'phone',
+                         'role', 'active', 'addedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'workspaceOwnerId', 'memberKey', 'displayName', 'email', 'phone',
+                         'role', 'active', 'addedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTeamMember(incoming(), userId, memberKey) &&
+                       incoming().addedByUid == request.auth.uid;
+
+      allow update: if isWorkspaceAdmin(userId) &&
+                       isValidMemberKey(memberKey) &&
+                       isValidTeamMember(incoming(), userId, memberKey) &&
+                       incoming().workspaceOwnerId == existing().workspaceOwnerId &&
+                       incoming().memberKey == existing().memberKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'phone', 'role', 'active', 'updatedAt'
+                       ]);
+
+      allow delete: if isWorkspaceAdmin(userId) && isValidMemberKey(memberKey);
+    }
+
+    // Owner-private 2-Step TOTP Authenticator Security Config
+    match /users/{userId}/security/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId) && docId == 'totp';
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(docId) &&
+                       docId == 'totp' &&
+                       incoming().keys().hasAll(['userId', 'totpEnabled', 'totpSecret', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'totpEnabled', 'totpSecret', 'updatedAt']) &&
+                       isValidUserSecurityConfig(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(docId) &&
+                       docId == 'totp' &&
+                       isValidUserSecurityConfig(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['totpEnabled', 'totpSecret', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(docId) && docId == 'totp';
+    }
+
+    // Recurring Retainer Billing Schedules
+    match /users/{userId}/recurringRetainers/{retainerId} {
+      allow get: if isWorkspaceMember(userId) && isValidId(retainerId);
+      allow list: if isWorkspaceMember(userId);
+
+      allow create: if canManageBilling(userId) &&
+                       isValidId(retainerId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'clientId', 'clientName', 'clientEmail',
+                         'frequency', 'nextRunDate', 'lastGeneratedDate', 'dueDays',
+                         'items', 'subtotalPaise', 'notes', 'active', 'generatedCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'clientId', 'clientName', 'clientEmail',
+                         'frequency', 'nextRunDate', 'lastGeneratedDate', 'dueDays',
+                         'items', 'subtotalPaise', 'notes', 'active', 'generatedCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRecurringRetainer(incoming(), userId) &&
+                       exists(/databases/$(database)/documents/users/$(userId)/clients/$(incoming().clientId));
+
+      allow update: if canManageBilling(userId) &&
+                       isValidId(retainerId) &&
+                       isValidRecurringRetainer(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'clientId', 'clientName', 'clientEmail',
+                         'frequency', 'nextRunDate', 'lastGeneratedDate', 'dueDays',
+                         'items', 'subtotalPaise', 'notes', 'active', 'generatedCount',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if canManageBilling(userId) && isValidId(retainerId);
+    }
+
+    // Workspace Discovery Index for Invited Team Members (Strict Email Isolation + Super Admin)
+    match /memberInvites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        isSuperAdmin() ||
+        existing().workspaceOwnerId == request.auth.uid ||
+        (hasVerifiedEmail() && existing().memberKey == request.auth.token.email.lower())
+      );
+
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        resource.data.workspaceOwnerId == request.auth.uid ||
+        (hasVerifiedEmail() && resource.data.memberKey == request.auth.token.email.lower())
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       incoming().keys().hasAll([
+                         'workspaceOwnerId', 'memberKey', 'firmName', 'displayName',
+                         'role', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'workspaceOwnerId', 'memberKey', 'firmName', 'displayName',
+                         'role', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMemberInvite(incoming()) &&
+                       isWorkspaceAdmin(incoming().workspaceOwnerId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidMemberInvite(incoming()) &&
+                       incoming().workspaceOwnerId == existing().workspaceOwnerId &&
+                       incoming().memberKey == existing().memberKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       isWorkspaceAdmin(existing().workspaceOwnerId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmName', 'displayName', 'role', 'active', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isWorkspaceAdmin(existing().workspaceOwnerId);
+    }
+  }
+}

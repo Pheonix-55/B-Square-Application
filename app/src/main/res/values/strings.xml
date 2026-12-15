@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">B Square</string>
+    <string name="firm_default_name">B Square and Associates</string>
+    <string name="firm_default_subtitle">Tax &amp; Management Services</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="nav_dashboard">Overview</string>
+    <string name="nav_invoices">Invoices</string>
+    <string name="nav_clients">Clients</string>
+    <string name="nav_practice">Firm</string>
+    <string name="action_new_invoice">New Invoice</string>
+    <string name="action_add_client">Add Client</string>
+    <string name="action_record_payment">Record Payment</string>
+    <string name="action_share_pdf">Share PDF</string>
+</resources>

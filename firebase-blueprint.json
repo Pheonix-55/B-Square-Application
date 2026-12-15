@@ -1,0 +1,423 @@
+{
+  "entities": {
+    "FirmProfile": {
+      "title": "FirmProfile",
+      "description": "Tax & Management Services practice details, tax registrations, banking remittance info, email/reminder automation, and invoice numbering defaults for B Square and Associates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "firmName": { "type": "string", "description": "Name of the firm" },
+        "subtitle": { "type": "string", "description": "Practice subtitle e.g. Tax & Management Services" },
+        "partnerName": { "type": "string", "description": "Proprietor or authorized signatory name" },
+        "membershipNo": { "type": "string", "description": "Practitioner ID (optional)" },
+        "frn": { "type": "string", "description": "Firm registration / Udyam number (optional)" },
+        "gstin": { "type": "string", "description": "Firm 15-character GSTIN" },
+        "pan": { "type": "string", "description": "Firm 10-character PAN" },
+        "address": { "type": "string", "description": "Registered office address" },
+        "stateName": { "type": "string", "description": "Home state name for GST supply computation" },
+        "stateCode": { "type": "string", "description": "2-digit GST state code" },
+        "phone": { "type": "string", "description": "Office contact number" },
+        "email": { "type": "string", "description": "Office billing email" },
+        "bankName": { "type": "string", "description": "Remittance bank name" },
+        "accountNo": { "type": "string", "description": "Bank account number" },
+        "ifscCode": { "type": "string", "description": "Bank IFSC code" },
+        "upiId": { "type": "string", "description": "UPI VPA for quick fee settlement" },
+        "invoicePrefix": { "type": "string", "description": "Invoice serial prefix e.g. BSA/26-27/" },
+        "nextInvoiceNumber": { "type": "integer", "description": "Next sequential invoice number" },
+        "defaultGstPercent": { "type": "integer", "description": "Default GST rate percentage (e.g. 18)" },
+        "defaultPaymentTerms": { "type": "string", "description": "Standard payment terms printed on invoices" },
+        "gstEnabled": { "type": "boolean", "description": "Whether firm issues GST Tax Invoices by default" },
+        "autoEmailOnIssue": { "type": "boolean", "description": "Whether to open email dispatch automatically when an invoice is issued" },
+        "defaultReminderEnabled": { "type": "boolean", "description": "Whether payment reminders are enabled by default for new invoices" },
+        "defaultReminderIntervalDays": { "type": "integer", "description": "Default interval in days between payment reminder emails (1..30)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "firmName",
+        "subtitle",
+        "partnerName",
+        "membershipNo",
+        "frn",
+        "gstin",
+        "pan",
+        "address",
+        "stateName",
+        "stateCode",
+        "phone",
+        "email",
+        "bankName",
+        "accountNo",
+        "ifscCode",
+        "upiId",
+        "invoicePrefix",
+        "nextInvoiceNumber",
+        "defaultGstPercent",
+        "defaultPaymentTerms",
+        "gstEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Client master record for a tax & management engagement including tax identifiers and place of supply.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "name": { "type": "string", "description": "Legal or trade name of the client" },
+        "entityType": {
+          "type": "string",
+          "enum": ["PRIVATE_LIMITED", "LLP", "PARTNERSHIP", "PROPRIETORSHIP", "INDIVIDUAL", "TRUST", "OTHER"]
+        },
+        "contactPerson": { "type": "string", "description": "Primary contact name" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "email": { "type": "string", "description": "Billing email address" },
+        "address": { "type": "string", "description": "Billing address" },
+        "gstin": { "type": "string", "description": "Client GSTIN if GST registered" },
+        "pan": { "type": "string", "description": "Client 10-character PAN" },
+        "stateName": { "type": "string", "description": "Place of supply state name" },
+        "stateCode": { "type": "string", "description": "2-digit GST state code" },
+        "notes": { "type": "string", "description": "Retainer or engagement notes" },
+        "active": { "type": "boolean", "description": "Whether client is active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "name",
+        "entityType",
+        "contactPerson",
+        "phone",
+        "email",
+        "address",
+        "gstin",
+        "pan",
+        "stateName",
+        "stateCode",
+        "notes",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "GST Tax Invoice or Professional Fee Bill issued to a client with itemized tax & management services, SAC codes, tax breakdown, TDS settlement, and email reminder tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "invoiceNumber": { "type": "string", "description": "Unique sequential invoice number" },
+        "invoiceType": { "type": "string", "enum": ["TAX_INVOICE", "BILL_OF_SUPPLY"] },
+        "clientId": { "type": "string", "description": "Reference ID of Client document" },
+        "clientName": { "type": "string", "description": "Snapshot of client legal name" },
+        "clientEmail": { "type": "string", "description": "Snapshot of client billing email for invoice & reminder dispatch" },
+        "clientGstin": { "type": "string", "description": "Snapshot of client GSTIN" },
+        "clientPan": { "type": "string", "description": "Snapshot of client PAN" },
+        "clientAddress": { "type": "string", "description": "Snapshot of client address" },
+        "clientStateName": { "type": "string", "description": "Snapshot of place of supply state" },
+        "clientStateCode": { "type": "string", "description": "Snapshot of 2-digit state code" },
+        "financialYear": { "type": "string", "description": "Financial or Assessment Year label" },
+        "issueDate": { "type": "string", "description": "Invoice issue date in YYYY-MM-DD format" },
+        "dueDate": { "type": "string", "description": "Invoice due date in YYYY-MM-DD format" },
+        "taxMode": { "type": "string", "enum": ["INTRA_STATE", "INTER_STATE", "NON_GST"] },
+        "items": { "type": "array", "description": "Bounded array (1..25) of service line items" },
+        "discountPaise": { "type": "integer", "description": "Total discount across line items in paise" },
+        "subtotalPaise": { "type": "integer", "description": "Total taxable amount in paise" },
+        "cgstPaise": { "type": "integer", "description": "Central GST in paise" },
+        "sgstPaise": { "type": "integer", "description": "State GST in paise" },
+        "igstPaise": { "type": "integer", "description": "Integrated GST in paise" },
+        "totalTaxPaise": { "type": "integer", "description": "Total GST amount in paise" },
+        "grandTotalPaise": { "type": "integer", "description": "Final payable invoice total in paise" },
+        "amountPaidPaise": { "type": "integer", "description": "Cumulative cash/bank amount received in paise" },
+        "tdsDeductedPaise": { "type": "integer", "description": "Cumulative TDS deducted by client in paise" },
+        "status": { "type": "string", "enum": ["DRAFT", "ISSUED", "PARTIALLY_PAID", "PAID", "CANCELLED"] },
+        "notes": { "type": "string", "description": "Engagement notes or terms" },
+        "reminderEnabled": { "type": "boolean", "description": "Whether recurring payment reminder mails are active until payment is received" },
+        "reminderIntervalDays": { "type": "integer", "description": "Days between reminder emails (1..30)" },
+        "initialEmailSentDate": { "type": "string", "description": "ISO date YYYY-MM-DD when initial invoice mail was dispatched, or empty string" },
+        "lastReminderSentDate": { "type": "string", "description": "ISO date YYYY-MM-DD when last reminder mail was dispatched, or empty string" },
+        "reminderCount": { "type": "integer", "description": "Number of payment reminder mails sent for this invoice" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "invoiceNumber",
+        "invoiceType",
+        "clientId",
+        "clientName",
+        "clientGstin",
+        "clientPan",
+        "clientAddress",
+        "clientStateName",
+        "clientStateCode",
+        "financialYear",
+        "issueDate",
+        "dueDate",
+        "taxMode",
+        "items",
+        "subtotalPaise",
+        "cgstPaise",
+        "sgstPaise",
+        "igstPaise",
+        "totalTaxPaise",
+        "grandTotalPaise",
+        "amountPaidPaise",
+        "tdsDeductedPaise",
+        "status",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Receipt of professional fee payment and optional TDS deduction logged against an invoice.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "invoiceId": { "type": "string", "description": "Target Invoice document ID" },
+        "invoiceNumber": { "type": "string", "description": "Snapshot of Invoice number" },
+        "clientId": { "type": "string", "description": "Snapshot of Client ID" },
+        "clientName": { "type": "string", "description": "Snapshot of Client name" },
+        "amountReceivedPaise": { "type": "integer", "description": "Net amount credited in paise" },
+        "tdsDeductedPaise": { "type": "integer", "description": "TDS deducted by client in paise" },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["NEFT_RTGS", "UPI", "IMPS", "CHEQUE", "BANK_TRANSFER", "CASH"]
+        },
+        "referenceNo": { "type": "string", "description": "UTR, cheque number, or transaction ID" },
+        "paymentDate": { "type": "string", "description": "Receipt date in YYYY-MM-DD format" },
+        "notes": { "type": "string", "description": "Receipt narration" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "invoiceId",
+        "invoiceNumber",
+        "clientId",
+        "clientName",
+        "amountReceivedPaise",
+        "tdsDeductedPaise",
+        "paymentMode",
+        "referenceNo",
+        "paymentDate",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Firm or client-engagement expense submitted by a team member and routed for Admin approval.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "title": { "type": "string", "description": "Short expense title or purpose" },
+        "category": {
+          "type": "string",
+          "enum": ["OFFICE_OVERHEAD", "CLIENT_DISBURSEMENT", "STATUTORY_FEE", "TRAVEL", "SOFTWARE_TOOLS", "STAFF_WELFARE", "UTILITIES", "OTHER"]
+        },
+        "vendorName": { "type": "string", "description": "Payee, portal, or vendor name" },
+        "clientId": { "type": "string", "description": "Optional client ID for client-linked disbursement" },
+        "clientName": { "type": "string", "description": "Optional client display name" },
+        "amountPaise": { "type": "integer", "description": "Total expense amount in paise" },
+        "gstPaise": { "type": "integer", "description": "Optional input GST component in paise" },
+        "expenseDate": { "type": "string", "description": "Expense date in YYYY-MM-DD format" },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["NEFT_RTGS", "UPI", "IMPS", "CHEQUE", "BANK_TRANSFER", "CASH"]
+        },
+        "referenceNo": { "type": "string", "description": "Bill, challan, or receipt reference number" },
+        "notes": { "type": "string", "description": "Additional expense details" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "submittedByUid": { "type": "string", "description": "Firebase UID of team member who submitted the expense" },
+        "submittedByName": { "type": "string", "description": "Display name of submitter" },
+        "submittedByEmail": { "type": "string", "description": "Email or phone identifier of submitter" },
+        "reviewedByUid": { "type": "string", "description": "Firebase UID of Admin who approved/rejected" },
+        "reviewedByName": { "type": "string", "description": "Display name of Admin reviewer" },
+        "reviewedDate": { "type": "string", "description": "Approval/rejection date YYYY-MM-DD or empty" },
+        "approvalNotes": { "type": "string", "description": "Admin approval or rejection remarks" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "category",
+        "vendorName",
+        "clientId",
+        "clientName",
+        "amountPaise",
+        "gstPaise",
+        "expenseDate",
+        "paymentMode",
+        "referenceNo",
+        "notes",
+        "status",
+        "submittedByUid",
+        "submittedByName",
+        "submittedByEmail",
+        "reviewedByUid",
+        "reviewedByName",
+        "reviewedDate",
+        "approvalNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "Authorized team member in a firm workspace with role-based access control.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "memberKey": { "type": "string", "description": "Canonical lowercased email or E.164 phone number matching document ID" },
+        "displayName": { "type": "string", "description": "Team member full name" },
+        "email": { "type": "string", "description": "Team member email address (lowercased)" },
+        "phone": { "type": "string", "description": "Team member E.164 phone number for OTP login (optional)" },
+        "role": { "type": "string", "enum": ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF", "VIEWER"] },
+        "active": { "type": "boolean", "description": "Whether access is currently active" },
+        "addedByUid": { "type": "string", "description": "UID of Admin who added this member" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "memberKey",
+        "displayName",
+        "email",
+        "phone",
+        "role",
+        "active",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberInvite": {
+      "title": "MemberInvite",
+      "description": "Workspace discovery index allowing invited users (by verified email or phone) to locate and join shared firm workspaces.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "memberKey": { "type": "string", "description": "Lowercased email or E.164 phone number of invited user" },
+        "firmName": { "type": "string", "description": "Firm display name" },
+        "displayName": { "type": "string", "description": "Invited user display name" },
+        "role": { "type": "string", "enum": ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF", "VIEWER"] },
+        "active": { "type": "boolean", "description": "Whether membership is active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "memberKey",
+        "firmName",
+        "displayName",
+        "role",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSecurityConfig": {
+      "title": "UserSecurityConfig",
+      "description": "Owner-private 2-step authenticator OTP configuration (RFC 6238 TOTP).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase UID" },
+        "totpEnabled": { "type": "boolean", "description": "Whether 6-digit TOTP verification is required on login" },
+        "totpSecret": { "type": "string", "description": "Base32 TOTP shared secret (strictly owner-private)" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": [
+        "userId",
+        "totpEnabled",
+        "totpSecret",
+        "updatedAt"
+      ]
+    },
+    "RecurringRetainer": {
+      "title": "RecurringRetainer",
+      "description": "Recurring retainer billing template for monthly, quarterly, half-yearly, or yearly professional fee invoices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Workspace owner Firebase UID" },
+        "title": { "type": "string", "description": "Retainer engagement title" },
+        "clientId": { "type": "string", "description": "Reference ID of Client document" },
+        "clientName": { "type": "string", "description": "Snapshot of client name" },
+        "clientEmail": { "type": "string", "description": "Snapshot of client email" },
+        "frequency": { "type": "string", "enum": ["MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY"] },
+        "nextRunDate": { "type": "string", "description": "Next scheduled billing date in YYYY-MM-DD format" },
+        "lastGeneratedDate": { "type": "string", "description": "ISO date YYYY-MM-DD when last invoice was generated or empty" },
+        "dueDays": { "type": "integer", "description": "Payment due term in days (0..90)" },
+        "items": { "type": "array", "description": "Bounded array (1..15) of service line items" },
+        "subtotalPaise": { "type": "integer", "description": "Total taxable fee per cycle in paise" },
+        "notes": { "type": "string", "description": "Default invoice notes or terms" },
+        "active": { "type": "boolean", "description": "Whether retainer schedule is active" },
+        "generatedCount": { "type": "integer", "description": "Number of invoices generated from this retainer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "clientId",
+        "clientName",
+        "clientEmail",
+        "frequency",
+        "nextRunDate",
+        "lastGeneratedDate",
+        "dueDays",
+        "items",
+        "subtotalPaise",
+        "notes",
+        "active",
+        "generatedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/firmProfile/{profileId}": {
+      "schema": { "$ref": "#/entities/FirmProfile" },
+      "description": "Per-workspace firm billing configuration, email reminder defaults, and letterhead settings"
+    },
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Per-workspace client master register with GSTIN/PAN, email, and place of supply"
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Per-workspace professional fee bills, GST tax invoices, and email reminder logs"
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Per-workspace payment receipts and TDS settlement logs"
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Per-workspace firm and client expenses with Admin approval workflow"
+    },
+    "/users/{userId}/teamMembers/{memberKey}": {
+      "schema": { "$ref": "#/entities/TeamMember" },
+      "description": "Per-workspace team members and RBAC role assignments"
+    },
+    "/users/{userId}/security/{docId}": {
+      "schema": { "$ref": "#/entities/UserSecurityConfig" },
+      "description": "Owner-private TOTP 2-step login OTP configuration"
+    },
+    "/users/{userId}/recurringRetainers/{retainerId}": {
+      "schema": { "$ref": "#/entities/RecurringRetainer" },
+      "description": "Per-workspace recurring retainer billing schedules"
+    },
+    "/memberInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/MemberInvite" },
+      "description": "Workspace discovery lookup indexed by verified email or phone number"
+    }
+  }
+}

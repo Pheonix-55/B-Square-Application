@@ -1,0 +1,513 @@
+# B Square and Associates - Zero-Install Native Windows Server (.NET HttpListener)
+# Runs natively on Windows 10 / 11 with NO external installs (used automatically if Node.js is absent).
+
+param(
+    [int]$Port = 4800
+)
+
+$ErrorActionPreference = "Stop"
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$PublicDir = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir "public"))
+$BackupsDir = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir "backups"))
+$RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir ".."))
+$VersionFile = Join-Path $ScriptDir "version.json"
+$UpdateConfigFile = Join-Path $ScriptDir "update-config.json"
+$UpdaterScript = Join-Path $ScriptDir "Update-BSquare-Windows.ps1"
+$StartedAt = (Get-Date).ToUniversalTime().ToString("o")
+
+$MimeTypes = @{
+    ".html"        = "text/html; charset=utf-8"
+    ".css"         = "text/css; charset=utf-8"
+    ".js"          = "application/javascript; charset=utf-8"
+    ".mjs"         = "application/javascript; charset=utf-8"
+    ".json"        = "application/json; charset=utf-8"
+    ".svg"         = "image/svg+xml"
+    ".png"         = "image/png"
+    ".ico"         = "image/x-icon"
+    ".webmanifest" = "application/manifest+json; charset=utf-8"
+}
+
+function Parse-DotEnv([string]$Path) {
+    $map = @{}
+    if (-not (Test-Path $Path)) { return $map }
+    foreach ($line in Get-Content -Path $Path -Encoding UTF8) {
+        $t = $line.Trim()
+        if (-not $t -or $t.StartsWith("#")) { continue }
+        $idx = $t.IndexOf("=")
+        if ($idx -le 0) { continue }
+        $k = $t.Substring(0, $idx).Trim()
+        $v = $t.Substring($idx + 1).Trim().Trim('"').Trim("'")
+        $map[$k] = $v
+    }
+    return $map
+}
+
+function Get-FirebaseClientConfig {
+    $envFile = Parse-DotEnv (Join-Path $ScriptDir ".env")
+    $getVal = {
+        param([string]$Name)
+        $fromEnv = [Environment]::GetEnvironmentVariable($Name)
+        if ($fromEnv) { return $fromEnv.Trim() }
+        if ($envFile.ContainsKey($Name)) { return [string]$envFile[$Name] }
+        return ""
+    }
+
+    $projectId = & $getVal "FIREBASE_PROJECT_ID"
+    $apiKey = & $getVal "FIREBASE_API_KEY"
+    $storageBucket = & $getVal "FIREBASE_STORAGE_BUCKET"
+    $messagingSenderId = & $getVal "FIREBASE_MESSAGING_SENDER_ID"
+    $appId = & $getVal "FIREBASE_APP_ID"
+    $authDomain = & $getVal "FIREBASE_AUTH_DOMAIN"
+    $databaseId = & $getVal "FIREBASE_DATABASE_ID"
+    $source = "environment"
+
+    $webCfgPath = Join-Path $ScriptDir "firebase-web-config.json"
+    if (Test-Path $webCfgPath) {
+        try {
+            $cfg = Get-Content -Path $webCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (-not $projectId -and $cfg.projectId) { $projectId = [string]$cfg.projectId }
+            if (-not $apiKey -and $cfg.apiKey) { $apiKey = [string]$cfg.apiKey }
+            if (-not $storageBucket -and $cfg.storageBucket) { $storageBucket = [string]$cfg.storageBucket }
+            if (-not $messagingSenderId -and $cfg.messagingSenderId) { $messagingSenderId = [string]$cfg.messagingSenderId }
+            if (-not $appId -and $cfg.appId) { $appId = [string]$cfg.appId }
+            if (-not $authDomain -and $cfg.authDomain) { $authDomain = [string]$cfg.authDomain }
+            if (-not $databaseId -and $cfg.databaseId) { $databaseId = [string]$cfg.databaseId }
+            $source = "firebase-web-config.json"
+        } catch {}
+    }
+
+    $gsCandidates = @(
+        (Join-Path $ScriptDir "config\google-services.json"),
+        (Join-Path $RepoRoot "app\google-services.json")
+    )
+    foreach ($gsPath in $gsCandidates) {
+        if ((-not $apiKey -or -not $projectId) -and (Test-Path $gsPath)) {
+            try {
+                $gs = Get-Content -Path $gsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if (-not $projectId -and $gs.project_info.project_id) { $projectId = [string]$gs.project_info.project_id }
+                if (-not $storageBucket -and $gs.project_info.storage_bucket) { $storageBucket = [string]$gs.project_info.storage_bucket }
+                if (-not $messagingSenderId -and $gs.project_info.project_number) { $messagingSenderId = [string]$gs.project_info.project_number }
+                if ($gs.client -and $gs.client.Count -gt 0) {
+                    $c0 = $gs.client[0]
+                    if (-not $apiKey -and $c0.api_key -and $c0.api_key.Count -gt 0) { $apiKey = [string]$c0.api_key[0].current_key }
+                    if (-not $appId -and $c0.client_info.mobilesdk_app_id) { $appId = [string]$c0.client_info.mobilesdk_app_id }
+                }
+                $source = "bundled-project-config"
+            } catch {}
+        }
+    }
+
+    $xmlCandidates = @(
+        (Join-Path $ScriptDir "config\firebase_applet_config.xml"),
+        (Join-Path $RepoRoot "app\src\main\res\values\firebase_applet_config.xml")
+    )
+    foreach ($xmlPath in $xmlCandidates) {
+        if (-not $databaseId -and (Test-Path $xmlPath)) {
+            try {
+                $rawXml = Get-Content -Path $xmlPath -Raw -Encoding UTF8
+                if ($rawXml -match 'name="firestore_database_id"[^>]*>([^<]+)<') {
+                    $databaseId = $Matches[1].Trim()
+                }
+            } catch {}
+        }
+    }
+
+    if (-not $authDomain -and $projectId) {
+        $authDomain = "$projectId.firebaseapp.com"
+    }
+
+    $ready = [bool]($apiKey -and $projectId -and $databaseId)
+    return @{
+        ready            = $ready
+        configSource     = $source
+        firebase         = @{
+            apiKey            = $apiKey
+            authDomain        = $authDomain
+            projectId         = $projectId
+            storageBucket     = $storageBucket
+            messagingSenderId = $messagingSenderId
+            appId             = $appId
+        }
+        databaseId       = $databaseId
+        superAdminEmail  = "balathegreat5599@gmail.com"
+        supportEmail     = "bsquareandassociates@gmail.com"
+        defaultSignatory = "Balamuruga B"
+    }
+}
+
+function Set-SecurityHeaders($Response) {
+    $Response.Headers["X-Content-Type-Options"] = "nosniff"
+    $Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    $Response.Headers["Content-Security-Policy"] = (
+        "default-src 'self'; " +
+        "script-src 'self' https://www.gstatic.com https://apis.google.com; " +
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+        "font-src 'self' https://fonts.gstatic.com; " +
+        "img-src 'self' data: https://lh3.googleusercontent.com https://*.googleusercontent.com; " +
+        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com wss://*.firebaseio.com; " +
+        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com"
+    )
+}
+
+function Send-Json($Response, [int]$StatusCode, $Payload) {
+    Set-SecurityHeaders $Response
+    $Response.StatusCode = $StatusCode
+    $Response.ContentType = "application/json; charset=utf-8"
+    $Response.Headers["Cache-Control"] = "no-store"
+    $json = $Payload | ConvertTo-Json -Depth 12 -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    $Response.ContentLength64 = $bytes.Length
+    $Response.OutputStream.Write($bytes, 0, $bytes.Length)
+    $Response.OutputStream.Close()
+}
+
+function Test-AllowedLocalOrigin([string]$Origin) {
+    if (-not $Origin) { return $true }
+    try {
+        $u = [System.Uri]$Origin
+        $h = $u.Host.ToLowerInvariant()
+        return ($h -eq "localhost" -or $h -eq "127.0.0.1")
+    } catch {
+        return $false
+    }
+}
+
+function Get-AppVersionInfo {
+    foreach ($candidate in @($VersionFile, (Join-Path $RepoRoot "app-release.json"))) {
+        if (Test-Path $candidate) {
+            try {
+                $v = Get-Content -Path $candidate -Raw -Encoding UTF8 | ConvertFrom-Json
+                return @{
+                    versionName  = [string]$v.versionName
+                    versionCode  = [int]$v.versionCode
+                    releasedAt   = [string]$v.releasedAt
+                    releaseNotes = [string]$v.releaseNotes
+                }
+            } catch {}
+        }
+    }
+    return @{ versionName = "1.0.0"; versionCode = 1; releasedAt = ""; releaseNotes = "" }
+}
+
+function Get-UpdateConfigInfo {
+    if (Test-Path $UpdateConfigFile) {
+        try {
+            $c = Get-Content -Path $UpdateConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            return @{
+                manifestUrl   = [string]$c.manifestUrl
+                autoUpdate    = [bool]($c.autoUpdate -ne $false)
+                lastCheckedAt = [string]$c.lastCheckedAt
+            }
+        } catch {}
+    }
+    return @{ manifestUrl = ""; autoUpdate = $true; lastCheckedAt = "" }
+}
+
+function Normalize-UpdateSource([string]$Raw) {
+    $v = ($Raw | Out-String).Trim()
+    if (-not $v) { return "" }
+    if ($v -match '^https://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$') {
+        return "https://raw.githubusercontent.com/$($Matches[1])/$($Matches[2])/main/windows-app/release-manifest.json"
+    }
+    if ($v -match '^https://github\.com/([^/]+)/([^/]+)/tree/([^/]+)/?$') {
+        return "https://raw.githubusercontent.com/$($Matches[1])/$($Matches[2])/$($Matches[3])/windows-app/release-manifest.json"
+    }
+    return $v
+}
+
+$Listener = New-Object System.Net.HttpListener
+$Listener.Prefixes.Add("http://localhost:$Port/")
+try {
+    $Listener.Start()
+} catch {
+    $Listener = New-Object System.Net.HttpListener
+    $Listener.Prefixes.Add("http://127.0.0.1:$Port/")
+    $Listener.Start()
+}
+
+try { Set-Content -Path (Join-Path $ScriptDir "server.pid") -Value "$PID" -Encoding ASCII } catch {}
+
+Write-Host "B Square Native Windows Server running at http://localhost:$Port" -ForegroundColor Green
+
+try {
+    while ($Listener.IsListening) {
+        $Context = $Listener.GetContext()
+        $Req = $Context.Request
+        $Res = $Context.Response
+        try {
+            $PathOnly = $Req.Url.AbsolutePath
+
+            if ($Req.HttpMethod -eq "GET" -and $PathOnly -eq "/api/health") {
+                $cfg = Get-FirebaseClientConfig
+                $ver = Get-AppVersionInfo
+                Send-Json $Res 200 @{
+                    status            = "ok"
+                    service           = "B Square Native Windows Server"
+                    pid               = $PID
+                    versionName       = $ver.versionName
+                    versionCode       = $ver.versionCode
+                    supportsZipUpload = $true
+                    startedAt         = $StartedAt
+                    port              = $Port
+                    host              = "127.0.0.1"
+                    firebaseReady     = $cfg.ready
+                    projectId         = $cfg.firebase.projectId
+                    databaseId        = $cfg.databaseId
+                    configSource      = $cfg.configSource
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "GET" -and $PathOnly -eq "/api/client-config") {
+                $cfg = Get-FirebaseClientConfig
+                $cfg["appVersion"] = Get-AppVersionInfo
+                $cfg["updateConfig"] = Get-UpdateConfigInfo
+                Send-Json $Res 200 $cfg
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "GET" -and $PathOnly -eq "/api/updates/status") {
+                Send-Json $Res 200 @{
+                    ok      = $true
+                    version = Get-AppVersionInfo
+                    config  = Get-UpdateConfigInfo
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/updates/config") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) {
+                    Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }
+                    continue
+                }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") {
+                    Send-Json $Res 400 @{ error = "Missing required client header." }
+                    continue
+                }
+                $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                $rawBody = $reader.ReadToEnd()
+                $reader.Close()
+                $parsed = if ($rawBody) { $rawBody | ConvertFrom-Json } else { @{} }
+                $rawUrl = ([string]$parsed.manifestUrl).Trim()
+                if ($rawUrl -match '^http://') {
+                    Send-Json $Res 400 @{ error = "Use an HTTPS URL (https://...) or a local folder path." }
+                    continue
+                }
+                $existing = Get-UpdateConfigInfo
+                $saved = @{
+                    manifestUrl   = Normalize-UpdateSource $rawUrl
+                    autoUpdate    = [bool]($parsed.autoUpdate -ne $false)
+                    lastCheckedAt = $existing.lastCheckedAt
+                }
+                ($saved | ConvertTo-Json -Depth 6) | Set-Content -Path $UpdateConfigFile -Encoding UTF8
+                Send-Json $Res 200 @{ ok = $true; config = $saved }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/updates/check") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) {
+                    Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }
+                    continue
+                }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") {
+                    Send-Json $Res 400 @{ error = "Missing required client header." }
+                    continue
+                }
+                if (-not (Test-Path $UpdaterScript)) {
+                    Send-Json $Res 404 @{ ok = $false; error = "Updater script Update-BSquare-Windows.ps1 was not found." }
+                    continue
+                }
+                try {
+                    $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                    $rawBody = $reader.ReadToEnd()
+                    $reader.Close()
+                    $parsed = if ($rawBody) { $rawBody | ConvertFrom-Json } else { $null }
+                    $overrideUrl = if ($parsed -and $parsed.manifestUrl) { ([string]$parsed.manifestUrl).Trim() } else { "" }
+                    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $UpdaterScript, "-CheckOnly", "-Port", "$Port")
+                    if ($overrideUrl) {
+                        $argList += @("-ManifestUrl", $overrideUrl)
+                    }
+                    $out = & powershell.exe @argList | Out-String
+                    $checkObj = $out.Trim() | ConvertFrom-Json
+                    if ($checkObj.ok) {
+                        Send-Json $Res 200 $checkObj
+                    } else {
+                        Send-Json $Res 400 $checkObj
+                    }
+                } catch {
+                    Send-Json $Res 400 @{ ok = $false; error = $_.Exception.Message }
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/updates/apply") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) {
+                    Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }
+                    continue
+                }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") {
+                    Send-Json $Res 400 @{ error = "Missing required client header." }
+                    continue
+                }
+                if (-not (Test-Path $UpdaterScript)) {
+                    Send-Json $Res 404 @{ error = "Updater script Update-BSquare-Windows.ps1 was not found." }
+                    continue
+                }
+                $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                $rawBody = $reader.ReadToEnd()
+                $reader.Close()
+                $parsed = if ($rawBody) { $rawBody | ConvertFrom-Json } else { $null }
+                $zipPath = if ($parsed -and $parsed.zipPath) { ([string]$parsed.zipPath).Trim() } else { "" }
+                $psArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $UpdaterScript, "-Port", "$Port")
+                if ($zipPath) {
+                    if (-not ($zipPath.ToLowerInvariant().EndsWith(".zip")) -or -not (Test-Path $zipPath -PathType Leaf)) {
+                        Send-Json $Res 400 @{ error = "Selected update ZIP package could not be found on this PC." }
+                        continue
+                    }
+                    $psArgs += @("-ZipPath", $zipPath)
+                } else {
+                    $psArgs += "-ApplyFromConfig"
+                }
+                Start-Process -FilePath "powershell.exe" -ArgumentList $psArgs -WorkingDirectory $ScriptDir -WindowStyle Hidden
+                Send-Json $Res 200 @{
+                    ok      = $true
+                    message = "Installing update in the background. B Square Desktop will relaunch automatically in a few seconds."
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/updates/upload-zip") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) {
+                    Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }
+                    continue
+                }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") {
+                    Send-Json $Res 400 @{ error = "Missing required client header." }
+                    continue
+                }
+                if (-not (Test-Path $UpdaterScript)) {
+                    Send-Json $Res 404 @{ error = "Updater script Update-BSquare-Windows.ps1 was not found." }
+                    continue
+                }
+                if ($Req.ContentLength64 -gt 62914560) {
+                    Send-Json $Res 413 @{ error = "Update ZIP exceeds the 60 MB limit." }
+                    continue
+                }
+                try {
+                    $ms = New-Object System.IO.MemoryStream
+                    $Req.InputStream.CopyTo($ms)
+                    $bytes = $ms.ToArray()
+                    $ms.Dispose()
+                    if ($bytes.Length -lt 22 -or $bytes[0] -ne 0x50 -or $bytes[1] -ne 0x4B -or $bytes[2] -ne 0x03 -or $bytes[3] -ne 0x04) {
+                        Send-Json $Res 400 @{ error = "Please select a valid .zip update package (BSquare-Windows-App.zip)." }
+                        continue
+                    }
+                    $tempZip = Join-Path ([System.IO.Path]::GetTempPath()) ("bsquare-upload-" + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ".zip")
+                    [System.IO.File]::WriteAllBytes($tempZip, $bytes)
+                    Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $UpdaterScript, "-ZipPath", $tempZip, "-Port", "$Port") -WorkingDirectory $ScriptDir -WindowStyle Hidden
+                    Send-Json $Res 200 @{
+                        ok      = $true
+                        message = "Installing update from your ZIP package. B Square Desktop will relaunch automatically in a few seconds."
+                    }
+                } catch {
+                    Send-Json $Res 500 @{ error = $_.Exception.Message }
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/export-backup") {
+                $origin = $Req.Headers["Origin"]
+                if (-not (Test-AllowedLocalOrigin $origin)) {
+                    Send-Json $Res 403 @{ error = "Cross-origin backup requests are not allowed." }
+                    continue
+                }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") {
+                    Send-Json $Res 400 @{ error = "Missing required client header." }
+                    continue
+                }
+                if ($Req.ContentLength64 -gt 5242880) {
+                    Send-Json $Res 413 @{ error = "Backup payload exceeds 5 MB limit." }
+                    continue
+                }
+                $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                $rawBody = $reader.ReadToEnd()
+                $reader.Close()
+                if ([System.Text.Encoding]::UTF8.GetByteCount($rawBody) -gt 5242880) {
+                    Send-Json $Res 413 @{ error = "Backup payload exceeds 5 MB limit." }
+                    continue
+                }
+                $parsed = $rawBody | ConvertFrom-Json
+                if (-not (Test-Path $BackupsDir)) {
+                    New-Item -ItemType Directory -Path $BackupsDir -Force | Out-Null
+                }
+                $stamp = (Get-Date).ToString("yyyyMMdd-HHmmss")
+                $fileName = "bsquare-backup-$stamp.json"
+                $targetPath = [System.IO.Path]::GetFullPath((Join-Path $BackupsDir $fileName))
+                $prefix = $BackupsDir.TrimEnd('\') + '\'
+                if (-not $targetPath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Send-Json $Res 400 @{ error = "Invalid backup path." }
+                    continue
+                }
+                $wrapped = @{
+                    app        = "B Square and Associates - Windows Connected Server Backup"
+                    exportedAt = (Get-Date).ToUniversalTime().ToString("o")
+                    data       = $parsed
+                }
+                ($wrapped | ConvertTo-Json -Depth 15) | Set-Content -Path $targetPath -Encoding UTF8
+                Send-Json $Res 200 @{
+                    ok       = $true
+                    fileName = $fileName
+                    folder   = "backups"
+                    savedAt  = (Get-Date).ToUniversalTime().ToString("o")
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -ne "GET" -and $Req.HttpMethod -ne "HEAD") {
+                Send-Json $Res 405 @{ error = "Method Not Allowed" }
+                continue
+            }
+
+            $decoded = [System.Uri]::UnescapeDataString($PathOnly)
+            $rel = if ($decoded -eq "/") { "index.html" } else { $decoded.TrimStart("/") }
+            $candidate = [System.IO.Path]::GetFullPath((Join-Path $PublicDir $rel))
+            $pubPrefix = $PublicDir.TrimEnd('\') + '\'
+            if ($candidate -ne $PublicDir -and -not $candidate.StartsWith($pubPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $Res.StatusCode = 403
+                $Res.OutputStream.Close()
+                continue
+            }
+
+            if (-not (Test-Path $candidate -PathType Leaf)) {
+                if (-not [System.IO.Path]::GetExtension($rel)) {
+                    $candidate = Join-Path $PublicDir "index.html"
+                } else {
+                    $Res.StatusCode = 404
+                    $Res.OutputStream.Close()
+                    continue
+                }
+            }
+
+            $ext = [System.IO.Path]::GetExtension($candidate).ToLowerInvariant()
+            $ctype = if ($MimeTypes.ContainsKey($ext)) { $MimeTypes[$ext] } else { "application/octet-stream" }
+            Set-SecurityHeaders $Res
+            $Res.StatusCode = 200
+            $Res.ContentType = $ctype
+            $Res.Headers["Cache-Control"] = if ($ext -eq ".html") { "no-cache" } else { "public, max-age=300" }
+            $fileBytes = [System.IO.File]::ReadAllBytes($candidate)
+            $Res.ContentLength64 = $fileBytes.Length
+            if ($Req.HttpMethod -eq "GET") {
+                $Res.OutputStream.Write($fileBytes, 0, $fileBytes.Length)
+            }
+            $Res.OutputStream.Close()
+        } catch {
+            try {
+                $Res.StatusCode = 500
+                $Res.OutputStream.Close()
+            } catch {}
+        }
+    }
+} finally {
+    $Listener.Stop()
+    $Listener.Close()
+}

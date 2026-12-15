@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Crisp Windows 11 pure-white rounded squircle tile -->
+  <rect x="12" y="12" width="488" height="488" rx="110" ry="110" fill="#FFFFFF" />
+  <!-- Authentic B Square Associates back gold frame -->
+  <rect x="160" y="68" width="284" height="284" rx="18" ry="18" fill="none" stroke="#C4A04E" stroke-width="24" />
+  <!-- Authentic B Square Associates front solid navy square -->
+  <rect x="60" y="152" width="298" height="298" rx="20" ry="20" fill="#0B1F3A" />
+  <!-- Bold crisp white slab-serif B -->
+  <text
+    x="209"
+    y="366"
+    text-anchor="middle"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="214"
+    font-weight="700"
+    fill="#FFFFFF"
+  >B</text>
+</svg>

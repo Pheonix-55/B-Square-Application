@@ -1,0 +1,8 @@
+{
+  "name": "Remix B Square  PC",
+  "description": "Professional Chartered Accountant billing, GST invoicing, client ledger, and payment tracking for B Square and Associates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
