@@ -46,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -63,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +78,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.AppUpdateCheckState
+import com.example.data.AppUpdateChecker
 import com.example.data.FirmProfile
 import com.example.data.IndianStates
 import com.example.data.ReminderCadence
@@ -87,6 +91,7 @@ import com.example.ui.components.UpiPaymentQrDialog
 import com.example.ui.theme.FinancialTypography
 import com.example.ui.theme.LocalBSquareColors
 import com.example.upi.UpiQrGenerator
+import kotlinx.coroutines.launch
 
 @Composable
 fun FirmSettingsScreen(
@@ -146,6 +151,25 @@ fun FirmSettingsScreen(
     var totpSetupError by remember { mutableStateOf<String?>(null) }
     var showUpiQrPreviewDialog by remember { mutableStateOf(false) }
     var showAppUpdateDialog by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    var githubRepoUrl by remember { mutableStateOf(AppUpdateChecker.getSavedRepoUrl(context)) }
+    var updateCheckState by remember { mutableStateOf<AppUpdateCheckState>(AppUpdateCheckState.Idle) }
+
+    fun triggerGitHubUpdateCheck(openDialog: Boolean) {
+        val cleaned = AppUpdateChecker.saveRepoUrl(context, githubRepoUrl)
+        githubRepoUrl = cleaned
+        if (openDialog) showAppUpdateDialog = true
+        updateCheckState = AppUpdateCheckState.Checking
+        coroutineScope.launch {
+            updateCheckState = AppUpdateChecker.checkForUpdate(cleaned)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (githubRepoUrl.isNotBlank()) {
+            updateCheckState = AppUpdateChecker.checkForUpdate(githubRepoUrl)
+        }
+    }
 
     LaunchedEffect(firmProfile) {
         firmName = firmProfile.firmName
@@ -1041,17 +1065,89 @@ fun FirmSettingsScreen(
                     value = FirmProfile.SUPPORT_EMAIL
                 )
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                OutlinedTextField(
+                    value = githubRepoUrl,
+                    onValueChange = { githubRepoUrl = it },
+                    label = { Text("GitHub Release Repo URL (for Update Alerts)") },
+                    placeholder = { Text("https://github.com/your-user/your-repo") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_github_repo_input")
+                )
+
+                when (val state = updateCheckState) {
+                    is AppUpdateCheckState.UpdateAvailable -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = semantic.goldContainer
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "New Release Available: v${state.latestVersionName} (Build ${state.latestVersionCode})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.heroBanner
+                                )
+                                if (state.releaseNotes.isNotBlank()) {
+                                    Text(
+                                        text = state.releaseNotes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = semantic.heroBanner
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    is AppUpdateCheckState.UpToDate -> {
+                        Text(
+                            text = "Up to date with GitHub (v${state.latestVersionName} • Build ${state.latestVersionCode}).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.paid,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    is AppUpdateCheckState.Error -> {
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    else -> Unit
+                }
+
                 Button(
-                    onClick = { showAppUpdateDialog = true },
+                    onClick = { triggerGitHubUpdateCheck(openDialog = true) },
+                    enabled = updateCheckState !is AppUpdateCheckState.Checking,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("settings_check_updates_button")
                 ) {
-                    Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Check for App Updates")
+                    if (updateCheckState is AppUpdateCheckState.Checking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Checking GitHub...")
+                    } else {
+                        Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Check for App Updates")
+                    }
                 }
             }
         }
@@ -1278,6 +1374,7 @@ fun FirmSettingsScreen(
 
     if (showAppUpdateDialog) {
         val versionSummary = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+        val checkState = updateCheckState
         AlertDialog(
             onDismissRequest = { showAppUpdateDialog = false },
             icon = {
@@ -1306,47 +1403,144 @@ fun FirmSettingsScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Synchronized with B Square Windows Desktop Console ($versionSummary).",
+                                text = "Synchronized with B Square Windows Desktop Console.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Text(
-                        text = "What's new in v${BuildConfig.VERSION_NAME}:",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "• Dedicated About & App Updates section across Android and Windows.\n" +
-                            "• One-click Update button inside the Windows desktop app with automatic launch checks.\n" +
-                            "• Crystal-clear HD Windows taskbar and desktop icons.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Android updates are delivered through your app store listing or updated APK release; Windows updates automatically on launch when configured.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                    when (checkState) {
+                        is AppUpdateCheckState.Checking -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = "Checking GitHub for the latest release...",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+
+                        is AppUpdateCheckState.UpdateAvailable -> {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = semantic.goldContainer
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "New Version Available: v${checkState.latestVersionName} (Build ${checkState.latestVersionCode})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = semantic.heroBanner
+                                    )
+                                    if (checkState.releaseNotes.isNotBlank()) {
+                                        Text(
+                                            text = checkState.releaseNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = semantic.heroBanner
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Update your Android app from your app store listing or install the latest exported APK from AI Studio / GitHub. All cloud billing data stays synced.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        is AppUpdateCheckState.UpToDate -> {
+                            Text(
+                                text = "You are running the latest release (v${checkState.latestVersionName} • Build ${checkState.latestVersionCode}).",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = semantic.paid
+                            )
+                            if (checkState.releaseNotes.isNotBlank()) {
+                                Text(
+                                    text = "Release notes: ${checkState.releaseNotes}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        is AppUpdateCheckState.Error -> {
+                            Text(
+                                text = checkState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+
+                        AppUpdateCheckState.Idle -> {
+                            Text(
+                                text = "Paste your public GitHub repository URL in About & App Updates and tap Check for App Updates to receive live release alerts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        showAppUpdateDialog = false
-                        val storeUri = Uri.parse("https://play.google.com/store/apps/details?id=${context.packageName}")
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, storeUri))
-                        } catch (_: Exception) {
-                            onShowMessage("You are running $versionSummary — install newer releases from your app store or export.")
+                when (checkState) {
+                    is AppUpdateCheckState.UpdateAvailable -> {
+                        Button(
+                            onClick = {
+                                showAppUpdateDialog = false
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(checkState.repoWebUrl)))
+                                } catch (_: Exception) {
+                                    onShowMessage("Open ${checkState.repoWebUrl} in your browser to view the new release.")
+                                }
+                            },
+                            modifier = Modifier.testTag("app_update_dialog_github_button")
+                        ) {
+                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open GitHub")
                         }
-                    },
-                    modifier = Modifier.testTag("app_update_dialog_store_button")
-                ) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open Store")
+                    }
+
+                    is AppUpdateCheckState.Error -> {
+                        Button(
+                            onClick = { triggerGitHubUpdateCheck(openDialog = true) },
+                            modifier = Modifier.testTag("app_update_dialog_retry_button")
+                        ) {
+                            Text("Retry Check")
+                        }
+                    }
+
+                    else -> {
+                        Button(
+                            onClick = {
+                                showAppUpdateDialog = false
+                                val storeUri = Uri.parse("https://play.google.com/store/apps/details?id=${context.packageName}")
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, storeUri))
+                                } catch (_: Exception) {
+                                    onShowMessage("You are running $versionSummary.")
+                                }
+                            },
+                            modifier = Modifier.testTag("app_update_dialog_store_button")
+                        ) {
+                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Open Store")
+                        }
+                    }
                 }
             },
             dismissButton = {

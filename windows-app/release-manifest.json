@@ -1,12 +1,12 @@
 {
   "app": "B Square and Associates",
   "channel": "stable",
-  "versionName": "1.2.3",
-  "versionCode": 7,
-  "releasedAt": "2026-12-15T12:12:00Z",
-  "releaseNotes": "Updated Windows taskbar, title bar, and desktop icon to the authentic B Square Associates emblem on a crisp rounded-square white badge.",
+  "versionName": "1.2.4",
+  "versionCode": 8,
+  "releasedAt": "2026-12-15T12:44:00Z",
+  "releaseNotes": "Added live GitHub release checking and update alerts inside the Android Settings About & App Updates section.",
   "packageFile": "BSquare-Windows-App.zip",
   "downloadUrl": "BSquare-Windows-App.zip",
-  "sizeBytes": 158215,
-  "sha256": "f6842c0ccc72faa9230b50ae2464b6bbc0abb41a609fa7ae8b388aeb81ce5767"
+  "sizeBytes": 158197,
+  "sha256": "c6b598acf302193e1fe6ceecb3ec6ca7828c610617a4e0beec619eea8939eb48"
 }
