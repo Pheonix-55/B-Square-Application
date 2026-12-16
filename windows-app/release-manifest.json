@@ -1,12 +1,12 @@
 {
   "app": "B Square and Associates",
   "channel": "stable",
-  "versionName": "1.2.5",
-  "versionCode": 9,
-  "releasedAt": "2026-12-16T06:30:00Z",
-  "releaseNotes": "Added full Workspace Users count, Role badges, Powers breakdown, Role Permissions Matrix, and Admin User Management in the Windows app synced with Android.",
+  "versionName": "1.2.6",
+  "versionCode": 10,
+  "releasedAt": "2026-12-16T12:35:00Z",
+  "releaseNotes": "Fixed Windows A4 Invoice and Client Ledger PDFs to generate and embed a crisp Dynamic UPI Payment QR Code alongside bank remittance details and live modal preview.",
   "packageFile": "BSquare-Windows-App.zip",
   "downloadUrl": "BSquare-Windows-App.zip",
-  "sizeBytes": 163989,
-  "sha256": "a918d9929b964b1224a7030afeb612d3490abd092909afa3210fd16273d81c01"
+  "sizeBytes": 169825,
+  "sha256": "d7a7427b28db9615744d283a502d313b063cce76978e8bafbd7f881495bc4bb8"
 }

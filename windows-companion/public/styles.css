@@ -883,3 +883,73 @@ tr:hover td {
     text-align: right;
   }
 }
+
+.upi-inline-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fcfaf5;
+  border: 1px solid rgba(184, 137, 46, 0.55);
+  margin-bottom: 14px;
+}
+
+.a4-upi-card {
+  width: 152px;
+  background: #ffffff;
+  border: 1.5px solid #b8892e;
+  border-radius: 8px;
+  overflow: hidden;
+  text-align: center;
+  flex-shrink: 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.a4-upi-header {
+  background: #0e2439;
+  color: #ffffff;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 5px 6px;
+  text-transform: uppercase;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.a4-upi-qr-wrap {
+  padding: 6px 6px 2px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #ffffff;
+}
+
+.a4-upi-amt {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0e2439;
+  margin-top: 2px;
+}
+
+.a4-upi-vpa {
+  font-size: 8.5px;
+  color: #526173;
+  padding: 2px 6px 6px;
+  word-break: break-all;
+}
+
+.a4-footer-grid {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 16px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+

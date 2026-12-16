@@ -2,22 +2,45 @@
 
 import {
   amountInWordsIndian,
+  buildUpiPaymentUri,
   clearNode,
   el,
   formatDisplayDate,
   formatInr,
   invoiceBalancePaise,
+  isValidUpiId,
   resolvedHeaderEmail,
   resolvedSignatory,
   todayIso,
 } from './utils.js';
+import { createQrSvgElement } from './qr.js';
 
 function triggerPrint(contentNode) {
   const printRoot = document.getElementById('print-root');
   if (!printRoot) return;
   clearNode(printRoot);
   printRoot.appendChild(contentNode);
-  setTimeout(() => window.print(), 60);
+  setTimeout(() => window.print(), 80);
+}
+
+function buildDynamicUpiQrCard(firm, payablePaise, transactionRef, transactionNote) {
+  if (!isValidUpiId(firm?.upiId) || Number(payablePaise || 0) <= 0) return null;
+  const upiUri = buildUpiPaymentUri({
+    upiId: firm.upiId,
+    payeeName: firm?.firmName || 'B Square and Associates',
+    amountPaise: payablePaise,
+    transactionRef,
+    transactionNote,
+  });
+  const qrSvg = createQrSvgElement(upiUri, { sizePx: 112, fg: '#0E2439', bg: '#FFFFFF', quietZone: 2 });
+  if (!qrSvg) return null;
+
+  return el('div', { className: 'a4-upi-card' },
+    el('div', { className: 'a4-upi-header' }, 'SCAN TO PAY (UPI)'),
+    el('div', { className: 'a4-upi-qr-wrap' }, qrSvg),
+    el('div', { className: 'a4-upi-amt mono' }, formatInr(payablePaise)),
+    el('div', { className: 'a4-upi-vpa mono' }, firm.upiId.trim())
+  );
 }
 
 function buildLetterheadHeader(firm, docTitle, docNumber, dateLabel) {
@@ -44,12 +67,13 @@ function buildLetterheadHeader(firm, docTitle, docNumber, dateLabel) {
   );
 }
 
-function buildSignatureBlock(firm) {
+function buildSignatureBlock(firm, inline = false) {
   const firmName = firm?.firmName || 'B Square and Associates';
-  return el('div', { className: 'a4-sig' },
+  return el('div', { className: inline ? '' : 'a4-sig', style: inline ? { textAlign: 'right', minWidth: '175px' } : null },
     el('div', { className: 'muted' }, 'Regards,'),
-    el('div', { style: { fontSize: '14px', fontWeight: '700', color: '#0E2439', marginTop: '14px' } }, resolvedSignatory(firm)),
+    el('div', { style: { fontSize: '14px', fontWeight: '700', color: '#0E2439', marginTop: '22px' } }, resolvedSignatory(firm)),
     el('div', { className: 'muted' }, `For ${firmName}`),
+    firm?.membershipNo ? el('div', { className: 'muted', style: { fontSize: '10px' } }, `ID: ${firm.membershipNo}`) : null,
     el('div', { style: { fontSize: '10px', color: '#B8892E', marginTop: '2px' } }, resolvedHeaderEmail(firm))
   );
 }
@@ -95,6 +119,34 @@ export function printInvoiceDocument(firm, invoice) {
   if (bal > 0 && (Number(invoice.amountPaidPaise || 0) > 0 || Number(invoice.tdsDeductedPaise || 0) > 0)) {
     totalsRows.push(['Balance Due', formatInr(bal), true]);
   }
+
+  const qrCard = invoice.status !== 'CANCELLED' && bal > 0
+    ? buildDynamicUpiQrCard(
+        firm,
+        bal,
+        invoice.invoiceNumber,
+        `Invoice ${invoice.invoiceNumber} - ${invoice.clientName || ''}`
+      )
+    : null;
+
+  const bankDetailsBlock = (firm?.bankName || firm?.upiId || invoice.notes)
+    ? el('div', { style: { flex: '1', minWidth: '210px' } },
+        (firm?.bankName || firm?.upiId)
+          ? el('div', { style: { padding: '9px 11px', border: '1px solid #D8D1C2', borderRadius: '6px', marginBottom: '8px' } },
+              el('div', { style: { fontSize: '9.5px', fontWeight: '700', color: '#B8892E', marginBottom: '4px' } }, 'REMITTANCE & BANK DETAILS'),
+              firm?.bankName ? el('div', {}, `Bank: ${firm.bankName}`) : null,
+              firm?.accountNo ? el('div', { className: 'mono' }, `A/c No.: ${firm.accountNo}`) : null,
+              firm?.ifscCode ? el('div', { className: 'mono' }, `IFSC: ${firm.ifscCode}`) : null,
+              firm?.upiId ? el('div', { className: 'mono', style: { marginTop: '2px' } }, `UPI ID: ${firm.upiId}`) : null
+            )
+          : null,
+        invoice.notes
+          ? el('div', { className: 'muted', style: { fontSize: '10.5px', lineHeight: '1.4' } }, `Terms & Notes: ${invoice.notes}`)
+          : (firm?.defaultPaymentTerms
+              ? el('div', { className: 'muted', style: { fontSize: '10.5px', lineHeight: '1.4' } }, `Terms: ${firm.defaultPaymentTerms}`)
+              : null)
+      )
+    : el('div', { style: { flex: '1' } });
 
   const sheet = el('div', { className: 'a4-sheet' },
     buildLetterheadHeader(
@@ -146,15 +198,11 @@ export function printInvoiceDocument(firm, invoice) {
           )
         )
       ),
-      (firm?.bankName || firm?.upiId)
-        ? el('div', { style: { marginTop: '16px', padding: '10px 12px', border: '1px solid #D8D1C2', borderRadius: '6px' } },
-            el('div', { style: { fontSize: '10px', fontWeight: '700', color: '#B8892E', marginBottom: '4px' } }, 'REMITTANCE & BANK DETAILS'),
-            firm?.bankName ? el('div', {}, `Bank: ${firm.bankName}  •  A/c No.: ${firm.accountNo || ''}  •  IFSC: ${firm.ifscCode || ''}`) : null,
-            firm?.upiId ? el('div', { className: 'mono', style: { marginTop: '2px' } }, `UPI ID: ${firm.upiId}`) : null
-          )
-        : null,
-      invoice.notes ? el('div', { className: 'muted', style: { marginTop: '12px' } }, `Notes: ${invoice.notes}`) : null,
-      buildSignatureBlock(firm)
+      el('div', { className: 'a4-footer-grid' },
+        bankDetailsBlock,
+        qrCard,
+        buildSignatureBlock(firm, true)
+      )
     )
   );
   triggerPrint(sheet);
@@ -198,6 +246,15 @@ export function printPaymentReceiptDocument(firm, invoice, payment) {
 }
 
 export function printClientLedgerDocument(firm, statement) {
+  const qrCard = statement.closingBalancePaise > 0
+    ? buildDynamicUpiQrCard(
+        firm,
+        statement.closingBalancePaise,
+        statement.client?.name?.replace(/[^A-Za-z0-9]/g, '').slice(0, 18) || 'LEDGER',
+        `Ledger Balance - ${statement.client?.name || ''}`
+      )
+    : null;
+
   const sheet = el('div', { className: 'a4-sheet' },
     buildLetterheadHeader(
       firm,
@@ -251,8 +308,21 @@ export function printClientLedgerDocument(firm, statement) {
             : [el('tr', {}, el('td', { colspan: '6', style: { textAlign: 'center' } }, 'No ledger entries in this period.'))])
         )
       ),
-      buildSignatureBlock(firm)
+      el('div', { className: 'a4-footer-grid' },
+        (firm?.bankName || firm?.upiId)
+          ? el('div', { style: { flex: '1', padding: '9px 11px', border: '1px solid #D8D1C2', borderRadius: '6px' } },
+              el('div', { style: { fontSize: '9.5px', fontWeight: '700', color: '#B8892E', marginBottom: '4px' } }, 'REMITTANCE & BANK DETAILS'),
+              firm?.bankName ? el('div', {}, `Bank: ${firm.bankName}`) : null,
+              firm?.accountNo ? el('div', { className: 'mono' }, `A/c No.: ${firm.accountNo}`) : null,
+              firm?.ifscCode ? el('div', { className: 'mono' }, `IFSC: ${firm.ifscCode}`) : null,
+              firm?.upiId ? el('div', { className: 'mono', style: { marginTop: '2px' } }, `UPI ID: ${firm.upiId}`) : null
+            )
+          : el('div', { style: { flex: '1' } }),
+        qrCard,
+        buildSignatureBlock(firm, true)
+      )
     )
   );
   triggerPrint(sheet);
 }
+

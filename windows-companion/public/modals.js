@@ -4,6 +4,7 @@ import {
   addDaysIso,
   buildClientLedger,
   buildInvoiceMessage,
+  buildUpiPaymentUri,
   CA_SERVICE_PRESETS,
   clearNode,
   currentFinancialYear,
@@ -18,6 +19,7 @@ import {
   INDIAN_STATES,
   invoiceBalancePaise,
   isInvoiceOverdue,
+  isValidUpiId,
   openWhatsAppWeb,
   paiseToEditable,
   parseRupeesToPaise,
@@ -48,6 +50,7 @@ import {
   printInvoiceDocument,
   printPaymentReceiptDocument,
 } from './print-sheets.js';
+import { createQrSvgElement } from './qr.js';
 
 export function closeModal() {
   const root = document.getElementById('modal-root');
@@ -635,6 +638,28 @@ export function openInvoiceDetailModal(ctx, invoice) {
           : null
       )
     ),
+    (isValidUpiId(ctx.state.firmProfile?.upiId) && bal > 0 && invoice.status !== 'CANCELLED')
+      ? (() => {
+          const firm = ctx.state.firmProfile;
+          const upiUri = buildUpiPaymentUri({
+            upiId: firm.upiId,
+            payeeName: firm.firmName || 'B Square and Associates',
+            amountPaise: bal,
+            transactionRef: invoice.invoiceNumber,
+            transactionNote: `Invoice ${invoice.invoiceNumber} - ${invoice.clientName || ''}`,
+          });
+          const qrSvg = createQrSvgElement(upiUri, { sizePx: 88, fg: '#0E2439', bg: '#FFFFFF', quietZone: 2 });
+          if (!qrSvg) return null;
+          return el('div', { className: 'upi-inline-card' },
+            el('div', { style: { background: '#fff', border: '1px solid #d8d1c2', borderRadius: '8px', padding: '4px', lineHeight: '0' } }, qrSvg),
+            el('div', { style: { flex: '1' } },
+              el('div', { style: { fontSize: '11px', fontWeight: '700', color: '#B8892E', letterSpacing: '0.05em' } }, 'DYNAMIC UPI PAYMENT QR (INCLUDED ON A4 PDF)'),
+              el('div', { style: { fontSize: '14px', fontWeight: '700', color: '#0e2439', marginTop: '2px' } }, `Scan to pay exact balance: ${formatInr(bal)}`),
+              el('div', { className: 'mono muted', style: { fontSize: '12px', marginTop: '2px' } }, `UPI ID: ${firm.upiId.trim()} • Ref: ${invoice.invoiceNumber}`)
+            )
+          );
+        })()
+      : null,
     el('div', { className: 'table-wrap', style: { marginBottom: '14px' } },
       el('table', {},
         el('thead', {},

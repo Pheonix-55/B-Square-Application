@@ -1,7 +1,7 @@
 {
-  "versionName": "1.2.5",
-  "versionCode": 9,
-  "releasedAt": "2026-12-16T06:30:00Z",
-  "releaseNotes": "Added full Workspace Users count, Role badges, Powers breakdown, Role Permissions Matrix, and Admin User Management in the Windows app synced with Android.",
+  "versionName": "1.2.6",
+  "versionCode": 10,
+  "releasedAt": "2026-12-16T12:35:00Z",
+  "releaseNotes": "Fixed Windows A4 Invoice and Client Ledger PDFs to generate and embed a crisp Dynamic UPI Payment QR Code alongside bank remittance details and live modal preview.",
   "windowsPackage": "BSquare-Windows-App.zip"
 }

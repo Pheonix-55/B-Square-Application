@@ -373,6 +373,35 @@ export function resolvedSignatory(firm) {
   return (firm?.partnerName || '').trim() || 'Balamuruga B';
 }
 
+export function isValidUpiId(upiId) {
+  const trimmed = String(upiId || '').trim();
+  return Boolean(trimmed && /^[a-zA-Z0-9._\-]{2,256}@[a-zA-Z0-9]{2,64}$/.test(trimmed));
+}
+
+export function buildUpiPaymentUri({ upiId, payeeName, amountPaise = 0, transactionRef = '', transactionNote = '' }) {
+  const cleanPa = String(upiId || '').trim();
+  if (!isValidUpiId(cleanPa)) return '';
+  const cleanPn = (String(payeeName || '').trim() || 'B Square and Associates').slice(0, 60);
+  const params = [
+    `pa=${encodeURIComponent(cleanPa)}`,
+    `pn=${encodeURIComponent(cleanPn)}`,
+    'cu=INR',
+  ];
+  const amt = Number(amountPaise || 0);
+  if (amt > 0) {
+    params.push(`am=${(amt / 100).toFixed(2)}`);
+  }
+  const cleanRef = String(transactionRef || '').trim().replace(/[^a-zA-Z0-9._\-/]/g, '').slice(0, 35);
+  if (cleanRef) {
+    params.push(`tr=${encodeURIComponent(cleanRef)}`);
+  }
+  const cleanNote = String(transactionNote || '').trim().slice(0, 80);
+  if (cleanNote) {
+    params.push(`tn=${encodeURIComponent(cleanNote)}`);
+  }
+  return `upi://pay?${params.join('&')}`;
+}
+
 export function normalizeWhatsAppDigits(rawPhone) {
   const cleaned = String(rawPhone || '').trim();
   if (!cleaned) return '';
