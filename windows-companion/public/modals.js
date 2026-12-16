@@ -14,6 +14,7 @@ import {
   financialYearOptions,
   formatDisplayDate,
   formatInr,
+  getUserRoleMeta,
   INDIAN_STATES,
   invoiceBalancePaise,
   isInvoiceOverdue,
@@ -23,6 +24,7 @@ import {
   PAYMENT_MODES,
   RETAINER_FREQUENCIES,
   todayIso,
+  USER_ROLES,
 } from './utils.js';
 import {
   cancelInvoice,
@@ -39,6 +41,7 @@ import {
   saveExpense,
   saveInvoice,
   saveRetainer,
+  saveTeamMember,
 } from './firebase-sync.js';
 import {
   printClientLedgerDocument,
@@ -907,3 +910,114 @@ export function openRetainerModal(ctx, existing = null) {
     [el('button', { className: 'btn', onClick: closeModal }, 'Cancel'), saveBtn]
   );
 }
+
+export function openTeamMemberModal(ctx, existing = null) {
+  const isEditing = Boolean(existing?.memberKey);
+  const nameIn = el('input', {
+    className: 'field-input',
+    value: existing?.displayName || '',
+    placeholder: 'e.g. Rajesh Kumar (CA / Audit Staff)',
+  });
+  const emailIn = el('input', {
+    className: 'field-input',
+    type: 'email',
+    value: existing?.email || '',
+    placeholder: 'colleague@gmail.com (for Google Sign-In)',
+    disabled: isEditing && Boolean(existing?.email),
+  });
+  const phoneIn = el('input', {
+    className: 'field-input mono',
+    value: existing?.phone || '',
+    placeholder: '+91 98XXXXXXXX (optional OTP mobile)',
+  });
+  const roleSel = el('select', { className: 'select-input' },
+    ...USER_ROLES.map((r) =>
+      el('option', { value: r.value, selected: (existing?.role || 'STAFF') === r.value }, `${r.label} — ${r.summary}`)
+    )
+  );
+  const activeChk = el('input', {
+    type: 'checkbox',
+    checked: existing ? existing.active !== false : true,
+  });
+
+  const powersPreview = el('div', {
+    style: {
+      marginTop: '12px',
+      padding: '12px 14px',
+      borderRadius: '12px',
+      background: '#fcfaf5',
+      border: '1px solid var(--border)',
+    },
+  });
+
+  function renderPowersPreview() {
+    clearNode(powersPreview);
+    const meta = getUserRoleMeta(roleSel.value);
+    powersPreview.appendChild(
+      el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px', flexWrap: 'wrap' } },
+        el('strong', { style: { fontSize: '12px', color: '#0e2439' } }, `${meta.label} Role Powers`),
+        el('span', { className: `role-badge role-${meta.value}` }, meta.label)
+      )
+    );
+    powersPreview.appendChild(
+      el('div', { className: 'muted', style: { fontSize: '12px', marginBottom: '8px' } }, meta.summary)
+    );
+    powersPreview.appendChild(
+      el('div', { className: 'power-list' },
+        ...meta.powers.map((p) => el('span', { className: 'power-pill' }, `✓ ${p}`))
+      )
+    );
+  }
+
+  roleSel.addEventListener('change', renderPowersPreview);
+  renderPowersPreview();
+
+  const saveBtn = el('button', {
+    className: 'btn btn-primary',
+    onClick: async () => {
+      try {
+        saveBtn.disabled = true;
+        await saveTeamMember(
+          ctx.ownerUid,
+          ctx.user,
+          ctx.state.firmProfile,
+          {
+            displayName: nameIn.value,
+            email: emailIn.value,
+            phone: phoneIn.value,
+            role: roleSel.value,
+            active: activeChk.checked,
+          },
+          existing?.memberKey || null
+        );
+        closeModal();
+        ctx.toast(isEditing ? 'User role & access updated and synced.' : 'Team user added & synced to mobile.');
+      } catch (err) {
+        saveBtn.disabled = false;
+        ctx.toast(err.message || 'Could not save team member.');
+      }
+    },
+  }, isEditing ? 'Save Role & Access' : 'Grant Access');
+
+  showModal(
+    isEditing ? `Edit User — ${existing.displayName || existing.memberKey}` : 'Add Workspace User & Role',
+    [
+      el('div', { className: 'form-grid' },
+        fieldWrap('Full Name *', nameIn, true),
+        fieldWrap('Google Email (Desktop & Android Sign-In)', emailIn, true),
+        fieldWrap('Mobile Number (Optional OTP)', phoneIn),
+        fieldWrap('Assigned Role & Powers *', roleSel),
+        el('div', { className: 'field field-full' },
+          el('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' } },
+            activeChk,
+            'Active Access (Uncheck to temporarily suspend without removing user)'
+          )
+        )
+      ),
+      powersPreview,
+    ],
+    [el('button', { className: 'btn', onClick: closeModal }, 'Cancel'), saveBtn],
+    '640px'
+  );
+}
+

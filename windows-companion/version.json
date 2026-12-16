@@ -1,6 +1,6 @@
 {
-  "versionName": "1.2.4",
-  "versionCode": 8,
-  "releasedAt": "2026-12-15T12:44:00Z",
-  "releaseNotes": "Added live GitHub release checking and update alerts inside the Android Settings About & App Updates section."
+  "versionName": "1.2.5",
+  "versionCode": 9,
+  "releasedAt": "2026-12-16T06:30:00Z",
+  "releaseNotes": "Added full Workspace Users count, Role badges, Powers breakdown, Role Permissions Matrix, and Admin User Management in the Windows app synced with Android."
 }

@@ -29,9 +29,15 @@ import {
 import {
   addDaysIso,
   addMonthsIso,
+  buildInviteDocId,
   currentFinancialYear,
+  getUserRoleMeta,
+  isValidMemberKey,
+  normalizeEmail,
+  normalizePhoneE164,
   RETAINER_FREQUENCIES,
   todayIso,
+  USER_ROLES,
 } from './utils.js';
 
 export const SUPER_ADMIN_EMAIL = 'balathegreat5599@gmail.com';
@@ -90,10 +96,18 @@ export async function signOutGoogle() {
 }
 
 export function computeRolePermissions(role) {
-  const r = role || 'VIEWER';
+  const meta = getUserRoleMeta(role);
+  const r = meta.value;
   return {
     role: r,
+    label: meta.label,
+    summary: meta.summary,
+    powers: meta.powers,
+    capabilities: meta.capabilities,
     isAdmin: r === 'ADMIN',
+    canManageTeam: r === 'ADMIN',
+    canEditFirmSettings: r === 'ADMIN',
+    canApproveExpenses: r === 'ADMIN',
     canManageBilling: r === 'ADMIN' || r === 'ACCOUNTANT' || r === 'MANAGER',
     canRecordPayments: r === 'ADMIN' || r === 'ACCOUNTANT',
     canSubmitExpense: r === 'ADMIN' || r === 'ACCOUNTANT' || r === 'MANAGER' || r === 'STAFF',
@@ -706,3 +720,94 @@ export async function generateInvoiceFromRetainer(ownerUid, retainer, client, fi
   await batch.commit();
   return invNumber;
 }
+
+export async function saveTeamMember(ownerUid, currentUser, firmProfile, form, existingMemberKey = null) {
+  if (!ownerUid || !currentUser?.uid) throw new Error('Sign in required to manage team members.');
+  const cleanName = String(form.displayName || '').trim().slice(0, 100);
+  if (!cleanName) throw new Error('Team member name is required.');
+
+  const cleanEmail = normalizeEmail(form.email);
+  const cleanPhone = normalizePhoneE164(form.phone);
+  if (cleanEmail.length < 3 && cleanPhone.length < 7) {
+    throw new Error('Enter a valid Google email or mobile number.');
+  }
+
+  const memberKey = (existingMemberKey && String(existingMemberKey).trim())
+    ? String(existingMemberKey).trim()
+    : (cleanEmail || cleanPhone);
+
+  if (!isValidMemberKey(memberKey)) {
+    throw new Error('Invalid login email or phone format.');
+  }
+
+  const validRoles = new Set(USER_ROLES.map((r) => r.value));
+  const safeRole = validRoles.has(form.role) ? form.role : 'STAFF';
+  const active = form.active !== false;
+  const safeFirmName = String(firmProfile?.firmName || 'B Square and Associates').trim().slice(0, 120) || 'B Square and Associates';
+
+  const memberRef = doc(db, 'users', ownerUid, 'teamMembers', memberKey);
+  const inviteRef = doc(db, 'memberInvites', buildInviteDocId(ownerUid, memberKey));
+  const [existingSnap, existingInviteSnap] = await Promise.all([getDoc(memberRef), getDoc(inviteRef)]);
+
+  const batch = writeBatch(db);
+  if (existingSnap.exists()) {
+    batch.update(memberRef, {
+      displayName: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      role: safeRole,
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(memberRef, {
+      workspaceOwnerId: ownerUid,
+      memberKey,
+      displayName: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      role: safeRole,
+      active,
+      addedByUid: currentUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (existingInviteSnap.exists()) {
+    batch.update(inviteRef, {
+      firmName: safeFirmName,
+      displayName: cleanName,
+      role: safeRole,
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(inviteRef, {
+      workspaceOwnerId: ownerUid,
+      memberKey,
+      firmName: safeFirmName,
+      displayName: cleanName,
+      role: safeRole,
+      active,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  return memberKey;
+}
+
+export async function removeTeamMember(ownerUid, memberKey) {
+  if (!ownerUid || !isValidMemberKey(memberKey)) {
+    throw new Error('Invalid team member key.');
+  }
+  const memberRef = doc(db, 'users', ownerUid, 'teamMembers', memberKey);
+  const inviteRef = doc(db, 'memberInvites', buildInviteDocId(ownerUid, memberKey));
+  const batch = writeBatch(db);
+  batch.delete(memberRef);
+  batch.delete(inviteRef);
+  await batch.commit();
+}
+

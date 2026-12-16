@@ -68,6 +68,131 @@ export const CA_SERVICE_PRESETS = [
   { title: 'Management Consulting & Business Advisory', sacCode: '998311', rateRupees: 15000, gstPercent: 18 },
 ];
 
+export const USER_ROLES = [
+  {
+    value: 'ADMIN',
+    label: 'Admin',
+    summary: 'Full control: approve expenses, manage users, billing & firm settings',
+    powers: [
+      'Manage Team Users & Roles',
+      'Firm Settings & Backups',
+      'Approve / Reject Expenses',
+      'Record Payments & TDS',
+      'Create / Edit Clients, Invoices & Retainers',
+      'Submit Expenses & Full Ledger Exports',
+    ],
+    capabilities: {
+      manageTeam: true,
+      firmSettings: true,
+      approveExpenses: true,
+      recordPayments: true,
+      manageBilling: true,
+      submitExpenses: true,
+    },
+  },
+  {
+    value: 'ACCOUNTANT',
+    label: 'Accountant',
+    summary: 'Create/edit invoices, record payments & TDS, submit expenses',
+    powers: [
+      'Record Payments & TDS 194J',
+      'Create / Edit Clients, Invoices & Retainers',
+      'Submit Expenses',
+      'View All Ledgers & Exports',
+    ],
+    capabilities: {
+      manageTeam: false,
+      firmSettings: false,
+      approveExpenses: false,
+      recordPayments: true,
+      manageBilling: true,
+      submitExpenses: true,
+    },
+  },
+  {
+    value: 'MANAGER',
+    label: 'Manager',
+    summary: 'Manage clients, issue invoices & reminders, submit expenses',
+    powers: [
+      'Create / Edit Clients, Invoices & Retainers',
+      'Send Payment Reminders',
+      'Submit Expenses',
+      'View Ledgers & Reports',
+    ],
+    capabilities: {
+      manageTeam: false,
+      firmSettings: false,
+      approveExpenses: false,
+      recordPayments: false,
+      manageBilling: true,
+      submitExpenses: true,
+    },
+  },
+  {
+    value: 'STAFF',
+    label: 'Staff',
+    summary: 'Submit & track own expenses, view clients and invoices',
+    powers: [
+      'Submit & Track Own Expenses',
+      'View Clients, Invoices & Retainers (Read-Only)',
+    ],
+    capabilities: {
+      manageTeam: false,
+      firmSettings: false,
+      approveExpenses: false,
+      recordPayments: false,
+      manageBilling: false,
+      submitExpenses: true,
+    },
+  },
+  {
+    value: 'VIEWER',
+    label: 'Viewer',
+    summary: 'Read-only access to invoices, expenses & reports',
+    powers: [
+      'View Invoices, Clients, Expenses & Team Directory (Read-Only)',
+    ],
+    capabilities: {
+      manageTeam: false,
+      firmSettings: false,
+      approveExpenses: false,
+      recordPayments: false,
+      manageBilling: false,
+      submitExpenses: false,
+    },
+  },
+];
+
+export function getUserRoleMeta(role) {
+  const key = String(role || 'VIEWER').trim().toUpperCase();
+  return USER_ROLES.find((r) => r.value === key) || USER_ROLES[USER_ROLES.length - 1];
+}
+
+export function normalizeEmail(raw) {
+  return String(raw || '').trim().toLowerCase().slice(0, 120);
+}
+
+export function normalizePhoneE164(raw, defaultCountryCode = '+91') {
+  const stripped = String(raw || '').trim().replace(/[\s\-()]/g, '');
+  if (!stripped) return '';
+  const digitsOnly = stripped.replace(/^\+/, '').replace(/\D/g, '');
+  if (digitsOnly.length < 7) return '';
+  if (stripped.startsWith('+')) return `+${digitsOnly}`.slice(0, 30);
+  if (digitsOnly.length === 10) return `${defaultCountryCode}${digitsOnly}`.slice(0, 30);
+  if (digitsOnly.length === 11 && digitsOnly.startsWith('0')) return `${defaultCountryCode}${digitsOnly.slice(1)}`.slice(0, 30);
+  return `+${digitsOnly}`.slice(0, 30);
+}
+
+export function isValidMemberKey(key) {
+  return /^[a-zA-Z0-9._%+\-@]{3,120}$/.test(String(key || ''));
+}
+
+export function buildInviteDocId(workspaceOwnerId, memberKey) {
+  const safeKey = String(memberKey || '').replace(/[^a-zA-Z0-9_\-]/g, '_');
+  return `${workspaceOwnerId}_${safeKey}`.slice(0, 120);
+}
+
+
 /**
  * Safe DOM element builder — always uses textContent (never innerHTML).
  */

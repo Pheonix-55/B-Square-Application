@@ -605,6 +605,80 @@ tr:hover td {
 .status-ISSUED { background: var(--issued-bg); color: var(--issued); }
 .status-OVERDUE, .status-REJECTED, .status-CANCELLED { background: var(--overdue-bg); color: var(--overdue); }
 .status-DRAFT { background: #e5e7eb; color: #374151; }
+.status-ACTIVE { background: var(--paid-bg); color: var(--paid); }
+.status-SUSPENDED { background: var(--overdue-bg); color: var(--overdue); }
+
+.badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.badge-issued { background: var(--issued-bg); color: var(--issued); }
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.role-ADMIN { background: var(--navy); color: #f6ecd4; border: 1px solid var(--gold); }
+.role-ACCOUNTANT { background: #e0f2fe; color: #075985; border: 1px solid #bae6fd; }
+.role-MANAGER { background: var(--gold-light); color: #7c5815; border: 1px solid rgba(184, 137, 46, 0.45); }
+.role-STAFF { background: var(--paid-bg); color: var(--paid); border: 1px solid #bbf7d0; }
+.role-VIEWER { background: #eef2f6; color: #475569; border: 1px solid #cbd5e1; }
+
+.power-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.power-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: #f5f2ea;
+  border: 1px solid var(--border);
+  color: var(--navy);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.power-pill-dark {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(232, 207, 160, 0.35);
+  color: #f6ecd4;
+}
+
+.owner-card {
+  background: linear-gradient(135deg, #fffdf8 0%, #f8f3e6 100%);
+  border: 1.5px solid rgba(184, 137, 46, 0.55);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow);
+}
+
+.perm-yes {
+  color: var(--paid);
+  font-weight: 700;
+}
+
+.perm-no {
+  color: #94a3b8;
+  font-weight: 600;
+}
 
 .modal-backdrop {
   position: fixed;

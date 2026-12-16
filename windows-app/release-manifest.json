@@ -1,12 +1,12 @@
 {
   "app": "B Square and Associates",
   "channel": "stable",
-  "versionName": "1.2.4",
-  "versionCode": 8,
-  "releasedAt": "2026-12-15T12:44:00Z",
-  "releaseNotes": "Added live GitHub release checking and update alerts inside the Android Settings About & App Updates section.",
+  "versionName": "1.2.5",
+  "versionCode": 9,
+  "releasedAt": "2026-12-16T06:30:00Z",
+  "releaseNotes": "Added full Workspace Users count, Role badges, Powers breakdown, Role Permissions Matrix, and Admin User Management in the Windows app synced with Android.",
   "packageFile": "BSquare-Windows-App.zip",
   "downloadUrl": "BSquare-Windows-App.zip",
-  "sizeBytes": 158197,
-  "sha256": "c6b598acf302193e1fe6ceecb3ec6ca7828c610617a4e0beec619eea8939eb48"
+  "sizeBytes": 163989,
+  "sha256": "a918d9929b964b1224a7030afeb612d3490abd092909afa3210fd16273d81c01"
 }

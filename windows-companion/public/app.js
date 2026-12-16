@@ -9,12 +9,14 @@ import {
   financialYearOptions,
   formatDisplayDate,
   formatInr,
+  getUserRoleMeta,
   INDIAN_STATES,
   invoiceBalancePaise,
   isInvoiceOverdue,
   openWhatsAppWeb,
   RETAINER_FREQUENCIES,
   todayIso,
+  USER_ROLES,
 } from './utils.js';
 import {
   completeRedirectSignIn,
@@ -25,10 +27,13 @@ import {
   initFirebaseFromServer,
   loadAvailableWorkspaces,
   logReminderSent,
+  removeTeamMember,
   saveFirmProfile,
+  saveTeamMember,
   signInGoogle,
   signOutGoogle,
   subscribeWorkspace,
+  SUPER_ADMIN_EMAIL,
   toggleRetainerActive,
   watchAuthState,
 } from './firebase-sync.js';
@@ -40,6 +45,7 @@ import {
   openInvoiceDetailModal,
   openInvoiceEditorModal,
   openRetainerModal,
+  openTeamMemberModal,
 } from './modals.js';
 
 const appState = {
@@ -63,8 +69,9 @@ const appState = {
   invFy: '',
   clientSearch: '',
   expStatus: 'ALL',
+  teamRoleFilter: 'ALL',
   unsubscribe: null,
-  appVersion: { versionName: '1.2.3', versionCode: 7, releasedAt: '', releaseNotes: '' },
+  appVersion: { versionName: '1.2.5', versionCode: 9, releasedAt: '', releaseNotes: '' },
   updateConfig: { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' },
   updateCheck: null,
   checkingUpdate: false,
@@ -81,12 +88,27 @@ function showToast(message) {
   toastTimer = setTimeout(() => clearNode(root), 3800);
 }
 
+function resolveWorkspaceRole() {
+  const ws = appState.activeWorkspace;
+  const userEmail = (appState.user?.email || '').trim().toLowerCase();
+  if (!ws || ws.isPersonal || ws.ownerUid === appState.user?.uid || userEmail === SUPER_ADMIN_EMAIL) {
+    return 'ADMIN';
+  }
+  const liveMember = appState.teamMembers.find(
+    (m) => (m.memberKey || '').toLowerCase() === userEmail || (m.email || '').toLowerCase() === userEmail
+  );
+  if (liveMember) {
+    return liveMember.active === false ? 'VIEWER' : (liveMember.role || ws.role || 'VIEWER');
+  }
+  return ws.role || 'ADMIN';
+}
+
 function getContext() {
   const ws = appState.activeWorkspace;
   return {
     ownerUid: ws?.ownerUid || appState.user?.uid,
     user: appState.user,
-    perms: computeRolePermissions(ws?.role || 'ADMIN'),
+    perms: computeRolePermissions(resolveWorkspaceRole()),
     state: appState,
     toast: showToast,
   };
@@ -406,6 +428,8 @@ function renderOverviewTab(ctx) {
   const pendingExp = appState.expenses.filter((e) => e.status === 'PENDING');
   const dueRetainers = getDueRetainers();
   const dueReminders = getDueReminders();
+  const totalUsersCount = 1 + appState.teamMembers.length;
+  const activeUsersCount = 1 + appState.teamMembers.filter((m) => m.active !== false).length;
 
   const openInvoices = appState.invoices
     .filter((i) => i.status !== 'PAID' && i.status !== 'CANCELLED')
@@ -418,7 +442,7 @@ function renderOverviewTab(ctx) {
         el('div', { className: 'hero-kicker' }, `${appState.firmProfile?.firmName || 'B Square and Associates'} • LIVE WINDOWS DESK`),
         el('h2', { className: 'serif', style: { margin: '6px 0 4px', fontSize: '24px' } }, 'Practice Billing & Real-Time Ledger'),
         el('div', { style: { fontSize: '12px', color: '#d6dfea' } },
-          `Every change made here appears immediately on your Android phone • ${appState.clients.length} Clients • ${appState.invoices.length} Invoices`
+          `Every change made here appears immediately on your Android phone • ${appState.clients.length} Clients • ${appState.invoices.length} Invoices • ${totalUsersCount} User(s)`
         )
       ),
       el('div', { className: 'hero-metrics' },
@@ -487,6 +511,72 @@ function renderOverviewTab(ctx) {
         el('div', { className: 'kpi-label' }, 'Active Retainers'),
         el('div', { className: 'kpi-value mono' }, String(appState.retainers.filter((r) => r.active !== false).length)),
         el('div', { className: 'kpi-sub' }, `${dueRetainers.length} due for billing`)
+      ),
+      el('div', { className: 'kpi-card', style: { cursor: 'pointer' }, onClick: () => switchTab('team') },
+        el('div', { className: 'kpi-label' }, 'Workspace Users'),
+        el('div', { className: 'kpi-value mono' }, String(totalUsersCount)),
+        el('div', { className: 'kpi-sub' }, `${activeUsersCount} active • Role: ${ctx.perms.label}`)
+      )
+    ),
+    el('div', { className: 'card' },
+      el('div', { className: 'card-header' },
+        el('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+          el('h3', { className: 'card-title' }, `WORKSPACE USERS, ROLES & POWERS (${totalUsersCount})`),
+          el('span', { className: `role-badge role-${ctx.perms.role}` }, `Your Role: ${ctx.perms.label}`)
+        ),
+        el('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+          ctx.perms.canManageTeam
+            ? el('button', { className: 'btn btn-primary btn-sm', onClick: () => openTeamMemberModal(ctx) }, '+ Add User')
+            : null,
+          el('button', { className: 'btn btn-sm', onClick: () => switchTab('team') }, 'View Roles & Powers')
+        )
+      ),
+      el('div', { className: 'card-body' },
+        el('div', { style: { marginBottom: '12px' } },
+          el('div', { className: 'muted', style: { fontSize: '12px', marginBottom: '6px' } },
+            `Signed in as ${appState.user?.email || 'Practice User'} (${ctx.perms.summary})`
+          ),
+          el('div', { className: 'power-list' },
+            ...ctx.perms.powers.map((p) => el('span', { className: 'power-pill' }, `✓ ${p}`))
+          )
+        ),
+        el('div', { className: 'table-wrap' },
+          el('table', {},
+            el('thead', {},
+              el('tr', {},
+                el('th', {}, 'User'),
+                el('th', {}, 'Login Key'),
+                el('th', {}, 'Status'),
+                el('th', {}, 'Role'),
+                el('th', {}, 'Assigned Powers')
+              )
+            ),
+            el('tbody', {},
+              el('tr', {},
+                el('td', { style: { fontWeight: '700' } }, 'Workspace Owner (Primary Practice)'),
+                el('td', { className: 'mono', style: { fontSize: '12px' } },
+                  ctx.ownerUid === appState.user?.uid ? (appState.user?.email || 'Primary Account') : (appState.firmProfile?.email || 'Primary Account')
+                ),
+                el('td', {}, el('span', { className: 'status-pill status-ACTIVE' }, 'OWNER')),
+                el('td', {}, el('span', { className: 'role-badge role-ADMIN' }, 'Admin')),
+                el('td', { style: { fontSize: '12px' } }, getUserRoleMeta('ADMIN').summary)
+              ),
+              ...appState.teamMembers.map((m) => {
+                const roleMeta = getUserRoleMeta(m.role);
+                const isActive = m.active !== false;
+                return el('tr', {},
+                  el('td', { style: { fontWeight: '600' } }, m.displayName || m.memberKey),
+                  el('td', { className: 'mono', style: { fontSize: '12px' } }, m.memberKey),
+                  el('td', {},
+                    el('span', { className: `status-pill ${isActive ? 'status-ACTIVE' : 'status-SUSPENDED'}` }, isActive ? 'ACTIVE' : 'SUSPENDED')
+                  ),
+                  el('td', {}, el('span', { className: `role-badge role-${roleMeta.value}` }, roleMeta.label)),
+                  el('td', { style: { fontSize: '12px' } }, roleMeta.summary)
+                );
+              })
+            )
+          )
+        )
       )
     ),
     dueReminders.length
@@ -889,6 +979,244 @@ function renderRetainersTab(ctx) {
   );
 }
 
+function renderTeamTab(ctx) {
+  const members = [...appState.teamMembers].sort((a, b) =>
+    (a.displayName || a.memberKey || '').localeCompare(b.displayName || b.memberKey || '')
+  );
+  const filteredMembers = members.filter((m) =>
+    appState.teamRoleFilter === 'ALL' || String(m.role || 'VIEWER').toUpperCase() === appState.teamRoleFilter
+  );
+
+  const totalUsersCount = 1 + members.length;
+  const activeMembersCount = members.filter((m) => m.active !== false).length;
+  const suspendedMembersCount = members.length - activeMembersCount;
+  const adminCount = 1 + members.filter((m) => m.active !== false && String(m.role || '').toUpperCase() === 'ADMIN').length;
+  const ownerMeta = getUserRoleMeta('ADMIN');
+  const ownerEmail = ctx.ownerUid === appState.user?.uid
+    ? (appState.user?.email || appState.firmProfile?.email || 'Primary Firm Account')
+    : (appState.firmProfile?.email || `Workspace Owner (${String(ctx.ownerUid || '').slice(0, 8)}...)`);
+
+  const matrixCols = [
+    { key: 'manageTeam', label: 'Manage Users' },
+    { key: 'firmSettings', label: 'Firm Settings' },
+    { key: 'approveExpenses', label: 'Approve Exp.' },
+    { key: 'recordPayments', label: 'Payments & TDS' },
+    { key: 'manageBilling', label: 'Bills & Clients' },
+    { key: 'submitExpenses', label: 'Log Expenses' },
+  ];
+
+  return el('div', {},
+    el('div', { className: 'alert-banner alert-gold' },
+      el('div', {},
+        el('strong', {}, 'Multi-User Role & Power Access Control (Synced with Android)'),
+        el('div', { style: { fontSize: '12px', marginTop: '3px', lineHeight: '1.5' } },
+          ctx.perms.canManageTeam
+            ? 'Add accountants, managers, staff, viewers, or co-admins by their Google email or OTP phone. Changes made here or on Android apply immediately across all devices.'
+            : `You are signed in as ${ctx.perms.label}. Below is the complete team directory and each role's powers. Only Admins can add, suspend, or change user roles.`
+        )
+      ),
+      ctx.perms.canManageTeam
+        ? el('button', { className: 'btn btn-primary btn-sm', onClick: () => openTeamMemberModal(ctx) }, '+ Add Workspace User')
+        : el('span', { className: `role-badge role-${ctx.perms.role}` }, `Your Role: ${ctx.perms.label}`)
+    ),
+    el('div', { className: 'kpi-grid' },
+      el('div', { className: 'kpi-card' },
+        el('div', { className: 'kpi-label' }, 'Total Users'),
+        el('div', { className: 'kpi-value mono' }, String(totalUsersCount)),
+        el('div', { className: 'kpi-sub' }, `1 Owner + ${members.length} Team Member(s)`)
+      ),
+      el('div', { className: 'kpi-card' },
+        el('div', { className: 'kpi-label' }, 'Active Access'),
+        el('div', { className: 'kpi-value mono', style: { color: '#146c43' } }, String(1 + activeMembersCount)),
+        el('div', { className: 'kpi-sub' }, 'Users currently permitted to sync')
+      ),
+      el('div', { className: 'kpi-card' },
+        el('div', { className: 'kpi-label' }, 'Admins (Full Power)'),
+        el('div', { className: 'kpi-value mono' }, String(adminCount)),
+        el('div', { className: 'kpi-sub' }, 'Owner + active Admin members')
+      ),
+      el('div', { className: 'kpi-card' },
+        el('div', { className: 'kpi-label' }, 'Suspended'),
+        el('div', { className: 'kpi-value mono', style: { color: suspendedMembersCount ? '#b91c1c' : '#526173' } }, String(suspendedMembersCount)),
+        el('div', { className: 'kpi-sub' }, suspendedMembersCount ? 'Paused accounts' : 'All members active')
+      )
+    ),
+    el('div', { className: 'owner-card' },
+      el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '10px' } },
+        el('div', {},
+          el('div', { className: 'hero-kicker', style: { color: '#7c5815' } }, 'PRIMARY WORKSPACE OWNER'),
+          el('div', { style: { fontSize: '16px', fontWeight: '700', color: '#0e2439', marginTop: '2px' } },
+            appState.firmProfile?.partnerName || 'Workspace Owner'
+          ),
+          el('div', { className: 'mono muted', style: { fontSize: '12px', marginTop: '2px' } }, ownerEmail)
+        ),
+        el('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
+          el('span', { className: 'status-pill status-ACTIVE' }, 'PRIMARY OWNER'),
+          el('span', { className: 'role-badge role-ADMIN' }, 'Admin')
+        )
+      ),
+      el('div', { className: 'power-list' },
+        ...ownerMeta.powers.map((p) => el('span', { className: 'power-pill' }, `✓ ${p}`))
+      )
+    ),
+    el('div', { className: 'toolbar' },
+      el('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+        el('strong', { style: { fontSize: '13px', color: '#0e2439' } }, `ASSIGNED TEAM MEMBERS (${members.length})`),
+        el('div', { className: 'chip-row' },
+          ...['ALL', ...USER_ROLES.map((r) => r.value)].map((rk) =>
+            el('button', {
+              className: `chip${appState.teamRoleFilter === rk ? ' active' : ''}`,
+              onClick: () => { appState.teamRoleFilter = rk; renderApp(); },
+            }, rk === 'ALL' ? `All (${members.length})` : `${getUserRoleMeta(rk).label} (${members.filter((m) => (m.role || 'VIEWER') === rk).length})`)
+          )
+        )
+      ),
+      ctx.perms.canManageTeam
+        ? el('button', { className: 'btn btn-primary', onClick: () => openTeamMemberModal(ctx) }, '+ Add User')
+        : null
+    ),
+    el('div', { className: 'card' },
+      el('div', { className: 'table-wrap' },
+        el('table', {},
+          el('thead', {},
+            el('tr', {},
+              el('th', {}, 'User'),
+              el('th', {}, 'Login Email / Phone'),
+              el('th', {}, 'Status'),
+              el('th', {}, 'Role'),
+              el('th', {}, 'Powers & Capabilities'),
+              ctx.perms.canManageTeam ? el('th', {}, 'Actions') : null
+            )
+          ),
+          el('tbody', {},
+            ...(filteredMembers.length
+              ? filteredMembers.map((m) => {
+                  const roleMeta = getUserRoleMeta(m.role);
+                  const isActive = m.active !== false;
+                  const isSelf = (appState.user?.email || '').trim().toLowerCase() === (m.memberKey || '').toLowerCase();
+                  return el('tr', {},
+                    el('td', {},
+                      el('div', { style: { fontWeight: '700' } },
+                        m.displayName || 'Team Member',
+                        isSelf ? el('span', { className: 'badge badge-issued', style: { marginLeft: '6px', padding: '2px 7px', fontSize: '10px' } }, 'YOU') : null
+                      ),
+                      el('div', { className: 'muted', style: { fontSize: '11px' } },
+                        m.memberKey?.startsWith('+') ? 'Mobile OTP Login' : 'Google Account Login'
+                      )
+                    ),
+                    el('td', { className: 'mono', style: { fontSize: '12px' } },
+                      m.memberKey,
+                      m.phone && m.email && m.memberKey !== m.phone
+                        ? el('div', { className: 'muted', style: { fontSize: '11px' } }, m.phone)
+                        : null
+                    ),
+                    el('td', {},
+                      el('span', { className: `status-pill ${isActive ? 'status-ACTIVE' : 'status-SUSPENDED'}` }, isActive ? 'ACTIVE ACCESS' : 'SUSPENDED')
+                    ),
+                    el('td', {}, el('span', { className: `role-badge role-${roleMeta.value}` }, roleMeta.label)),
+                    el('td', { style: { minWidth: '280px' } },
+                      el('div', { className: 'power-list' },
+                        ...roleMeta.powers.map((p) => el('span', { className: 'power-pill' }, `✓ ${p}`))
+                      )
+                    ),
+                    ctx.perms.canManageTeam
+                      ? el('td', {},
+                          el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                            el('button', {
+                              className: 'btn btn-sm',
+                              onClick: async (ev) => {
+                                const btn = ev.currentTarget;
+                                try {
+                                  btn.disabled = true;
+                                  await saveTeamMember(
+                                    ctx.ownerUid,
+                                    ctx.user,
+                                    appState.firmProfile,
+                                    {
+                                      displayName: m.displayName || m.memberKey,
+                                      email: m.email || '',
+                                      phone: m.phone || '',
+                                      role: roleMeta.value,
+                                      active: !isActive,
+                                    },
+                                    m.memberKey
+                                  );
+                                  showToast(`${m.displayName || m.memberKey} ${isActive ? 'suspended' : 'activated'}.`);
+                                } catch (err) {
+                                  showToast(err.message || 'Could not update status.');
+                                } finally {
+                                  btn.disabled = false;
+                                }
+                              },
+                            }, isActive ? 'Suspend' : 'Activate'),
+                            el('button', {
+                              className: 'btn btn-sm',
+                              onClick: () => openTeamMemberModal(ctx, m),
+                            }, 'Edit Role'),
+                            el('button', {
+                              className: 'btn btn-danger btn-sm',
+                              onClick: async () => {
+                                if (!window.confirm(`Revoke access for ${m.displayName || m.memberKey} (${m.memberKey})?`)) return;
+                                try {
+                                  await removeTeamMember(ctx.ownerUid, m.memberKey);
+                                  showToast(`Removed ${m.displayName || m.memberKey} from workspace.`);
+                                } catch (err) {
+                                  showToast(err.message || 'Could not remove user.');
+                                }
+                              },
+                            }, 'Remove')
+                          )
+                        )
+                      : null
+                  );
+                })
+              : [
+                  el('tr', {},
+                    el('td', { colspan: ctx.perms.canManageTeam ? '6' : '5', className: 'empty-state' },
+                      members.length
+                        ? 'No team members match this role filter.'
+                        : 'No additional team members added yet. Only the Primary Workspace Owner currently has access.'
+                    )
+                  ),
+                ])
+          )
+        )
+      )
+    ),
+    el('div', { className: 'card' },
+      el('div', { className: 'card-header' },
+        el('h3', { className: 'card-title' }, 'ROLE PERMISSIONS & POWERS MATRIX'),
+        el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Enforced across Windows Desk, Android App & Cloud Security Rules')
+      ),
+      el('div', { className: 'table-wrap' },
+        el('table', {},
+          el('thead', {},
+            el('tr', {},
+              el('th', {}, 'Role'),
+              el('th', {}, 'Summary of Authority'),
+              ...matrixCols.map((c) => el('th', { style: { textAlign: 'center' } }, c.label))
+            )
+          ),
+          el('tbody', {},
+            ...USER_ROLES.map((role) =>
+              el('tr', {},
+                el('td', {}, el('span', { className: `role-badge role-${role.value}` }, role.label)),
+                el('td', { style: { fontSize: '12px' } }, role.summary),
+                ...matrixCols.map((c) =>
+                  el('td', {
+                    style: { textAlign: 'center' },
+                    className: role.capabilities[c.key] ? 'perm-yes' : 'perm-no',
+                  }, role.capabilities[c.key] ? '✓ Yes' : '—')
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  );
+}
+
 function renderFirmTab(ctx) {
   const f = appState.firmProfile || {};
   const ro = !ctx.perms.isAdmin;
@@ -915,7 +1243,7 @@ function renderFirmTab(ctx) {
 
   const field = (lbl, inp, full = false) => el('div', { className: full ? 'field field-full' : 'field' }, el('label', {}, lbl), inp);
 
-  const ver = appState.appVersion || { versionName: '1.2.3', versionCode: 7 };
+  const ver = appState.appVersion || { versionName: '1.2.5', versionCode: 9 };
   const updCfg = appState.updateConfig || { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' };
   const manifestUrlIn = el('input', {
     className: 'field-input mono',
@@ -1086,7 +1414,7 @@ function renderFirmTab(ctx) {
 
 function renderAboutTab(ctx) {
   const cfg = getServerConfig();
-  const ver = appState.appVersion || { versionName: '1.2.3', versionCode: 7, releasedAt: '', releaseNotes: '' };
+  const ver = appState.appVersion || { versionName: '1.2.5', versionCode: 9, releasedAt: '', releaseNotes: '' };
   const updCfg = appState.updateConfig || { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' };
   const manifestUrlIn = el('input', {
     className: 'field-input mono',
@@ -1329,6 +1657,7 @@ function renderApp() {
   const ctx = getContext();
   const dueRet = getDueRetainers().length;
   const pendingExp = appState.expenses.filter((e) => e.status === 'PENDING').length;
+  const totalUsersCount = 1 + appState.teamMembers.length;
 
   const navItems = [
     { id: 'overview', label: 'Overview' },
@@ -1336,6 +1665,7 @@ function renderApp() {
     { id: 'clients', label: 'Clients & Ledgers', badge: appState.clients.length },
     { id: 'expenses', label: 'Expenses', badge: pendingExp || null },
     { id: 'retainers', label: 'Retainers', badge: dueRet || null },
+    { id: 'team', label: 'Team & Users', badge: totalUsersCount },
     { id: 'firm', label: 'Firm & Backup' },
     { id: 'about', label: 'About & Updates', badge: appState.updateCheck?.updateAvailable ? 'NEW' : null },
   ];
@@ -1346,6 +1676,7 @@ function renderApp() {
     clients: ['Clients & Account Ledgers', 'Manage client records and print running Dr/Cr statements'],
     expenses: ['Expenses & Approvals', 'Log practice disbursements and process Admin approvals'],
     retainers: ['Recurring Retainers', 'One-click monthly, quarterly, and annual retainer billing'],
+    team: ['Team, Roles & Powers', `${totalUsersCount} workspace user(s) • View roles, capabilities, and manage team access`],
     firm: ['Firm Profile & Laptop Backup', 'Sync practice letterhead settings and save local PC backups'],
     about: ['About & Software Updates', 'App version, release notes, and one-click synchronized updates'],
   };
@@ -1355,6 +1686,7 @@ function renderApp() {
   else if (appState.tab === 'clients') bodyView = renderClientsTab(ctx);
   else if (appState.tab === 'expenses') bodyView = renderExpensesTab(ctx);
   else if (appState.tab === 'retainers') bodyView = renderRetainersTab(ctx);
+  else if (appState.tab === 'team') bodyView = renderTeamTab(ctx);
   else if (appState.tab === 'firm') bodyView = renderFirmTab(ctx);
   else if (appState.tab === 'about') bodyView = renderAboutTab(ctx);
   else bodyView = renderOverviewTab(ctx);
@@ -1401,9 +1733,14 @@ function renderApp() {
           wsSelector,
           el('div', { style: { fontWeight: '600', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis' } }, appState.user.displayName || 'Practice User'),
           el('div', { style: { fontSize: '11px', opacity: '0.8', overflow: 'hidden', textOverflow: 'ellipsis' } }, appState.user.email || ''),
-          el('div', { style: { fontSize: '11px', color: '#e8cfa0', marginTop: '3px' } }, `Role: ${ctx.perms.role}`),
+          el('div', { style: { fontSize: '11px', color: '#e8cfa0', marginTop: '4px', fontWeight: '600' } },
+            `Role: ${ctx.perms.label} • ${totalUsersCount} User(s)`
+          ),
+          el('div', { style: { fontSize: '10px', opacity: '0.82', marginTop: '2px', lineHeight: '1.35' } },
+            ctx.perms.summary
+          ),
           el('div', { className: 'mono', style: { fontSize: '10px', opacity: '0.7', marginTop: '4px' } },
-            `v${appState.appVersion?.versionName || '1.2.3'} (Build ${appState.appVersion?.versionCode || 7})`
+            `v${appState.appVersion?.versionName || '1.2.5'} (Build ${appState.appVersion?.versionCode || 9})`
           ),
           el('button', {
             className: 'btn btn-sm',
@@ -1449,6 +1786,9 @@ function renderApp() {
               : null,
             ctx.perms.canManageBilling
               ? el('button', { className: 'btn btn-sm', onClick: () => openClientModal(ctx) }, '+ Client')
+              : null,
+            ctx.perms.canManageTeam
+              ? el('button', { className: 'btn btn-sm', onClick: () => openTeamMemberModal(ctx) }, '+ User')
               : null,
             el('button', {
               className: 'btn btn-sm',
