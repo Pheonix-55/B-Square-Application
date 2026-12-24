@@ -12,6 +12,8 @@ import {
   getUserRoleMeta,
   INDIAN_STATES,
   invoiceBalancePaise,
+  invoiceFeeRevenuePaise,
+  invoiceReimbursementPaise,
   isInvoiceOverdue,
   openWhatsAppWeb,
   RETAINER_FREQUENCIES,
@@ -71,7 +73,7 @@ const appState = {
   expStatus: 'ALL',
   teamRoleFilter: 'ALL',
   unsubscribe: null,
-  appVersion: { versionName: '1.2.6', versionCode: 10, releasedAt: '', releaseNotes: '' },
+  appVersion: { versionName: '1.2.7', versionCode: 11, releasedAt: '', releaseNotes: '' },
   updateConfig: { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' },
   updateCheck: null,
   checkingUpdate: false,
@@ -147,6 +149,8 @@ function exportRevenueCsv(fyFilter = '') {
       (Number(inv.cgstPaise || 0) / 100).toFixed(2),
       (Number(inv.sgstPaise || 0) / 100).toFixed(2),
       (Number(inv.igstPaise || 0) / 100).toFixed(2),
+      (invoiceFeeRevenuePaise(inv) / 100).toFixed(2),
+      (invoiceReimbursementPaise(inv) / 100).toFixed(2),
       (Number(inv.grandTotalPaise || 0) / 100).toFixed(2),
       (Number(inv.amountPaidPaise || 0) / 100).toFixed(2),
       (Number(inv.tdsDeductedPaise || 0) / 100).toFixed(2),
@@ -157,7 +161,8 @@ function exportRevenueCsv(fyFilter = '') {
     `BSquare_Revenue_${(fyFilter || 'AllFY').replace(/[^A-Za-z0-9]/g, '_')}_${todayIso()}.csv`,
     [
       'Invoice No', 'Issue Date', 'Due Date', 'Financial Year', 'Client Name', 'Client GSTIN',
-      'Tax Mode', 'Status', 'Taxable (INR)', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)',
+      'Tax Mode', 'Status', 'Taxable Fees (INR)', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)',
+      'Fee Revenue excl Reimb (INR)', 'Reimbursements Non-GST (INR)',
       'Grand Total (INR)', 'Received (INR)', 'TDS 194J (INR)', 'Balance Due (INR)',
     ],
     rows
@@ -421,6 +426,8 @@ function renderSignInScreen() {
 function renderOverviewTab(ctx) {
   const activeInvoices = appState.invoices.filter((i) => i.status !== 'CANCELLED' && i.status !== 'DRAFT');
   const totalBilled = activeInvoices.reduce((s, i) => s + Number(i.grandTotalPaise || 0), 0);
+  const totalFeeRevenue = activeInvoices.reduce((s, i) => s + invoiceFeeRevenuePaise(i), 0);
+  const totalReimbursements = activeInvoices.reduce((s, i) => s + invoiceReimbursementPaise(i), 0);
   const totalReceived = activeInvoices.reduce((s, i) => s + Number(i.amountPaidPaise || 0), 0);
   const totalTds = activeInvoices.reduce((s, i) => s + Number(i.tdsDeductedPaise || 0), 0);
   const totalPending = activeInvoices.reduce((s, i) => s + invoiceBalancePaise(i), 0);
@@ -493,7 +500,11 @@ function renderOverviewTab(ctx) {
       el('div', { className: 'kpi-card' },
         el('div', { className: 'kpi-label' }, 'Total Billed'),
         el('div', { className: 'kpi-value mono' }, formatInr(totalBilled, false)),
-        el('div', { className: 'kpi-sub' }, `${activeInvoices.length} active invoice(s)`)
+        el('div', { className: 'kpi-sub' },
+          totalReimbursements > 0
+            ? `Fees: ${formatInr(totalFeeRevenue, false)} • Reimb. (Non-GST): ${formatInr(totalReimbursements, false)}`
+            : `${activeInvoices.length} active invoice(s)`
+        )
       ),
       el('div', { className: 'kpi-card' },
         el('div', { className: 'kpi-label' }, 'Received + TDS'),
@@ -719,7 +730,9 @@ function renderInvoicesTab(ctx) {
               el('th', {}, 'Client'),
               el('th', {}, 'Issued / Due'),
               el('th', {}, 'Status'),
-              el('th', { className: 'num-col' }, 'Total'),
+              el('th', { className: 'num-col' }, 'Fees + Tax'),
+              el('th', { className: 'num-col' }, 'Reimb. (Non-GST)'),
+              el('th', { className: 'num-col' }, 'Grand Total'),
               el('th', { className: 'num-col' }, 'Balance'),
               el('th', {}, 'Actions')
             )
@@ -728,17 +741,20 @@ function renderInvoicesTab(ctx) {
             ...(filtered.length
               ? filtered.map((inv) => {
                   const st = isInvoiceOverdue(inv) ? 'OVERDUE' : inv.status;
+                  const reimb = invoiceReimbursementPaise(inv);
                   return el('tr', {},
                     el('td', { className: 'mono', style: { fontWeight: '700', cursor: 'pointer' }, onClick: () => openInvoiceDetailModal(ctx, inv) }, inv.invoiceNumber),
                     el('td', {}, inv.clientName, inv.financialYear ? el('div', { className: 'muted', style: { fontSize: '11px' } }, inv.financialYear) : null),
                     el('td', {}, formatDisplayDate(inv.issueDate), el('div', { className: 'muted', style: { fontSize: '11px' } }, `Due ${formatDisplayDate(inv.dueDate)}`)),
                     el('td', {}, el('span', { className: `status-pill status-${st}` }, st.replace('_', ' '))),
+                    el('td', { className: 'num-col mono' }, formatInr(invoiceFeeRevenuePaise(inv))),
+                    el('td', { className: 'num-col mono', style: reimb > 0 ? { color: '#8a641c', fontWeight: '600' } : { color: '#7b8794' } }, reimb > 0 ? formatInr(reimb) : '—'),
                     el('td', { className: 'num-col mono' }, formatInr(inv.grandTotalPaise)),
                     el('td', { className: 'num-col mono', style: { fontWeight: '700' } }, formatInr(invoiceBalancePaise(inv))),
                     el('td', {}, el('button', { className: 'btn btn-sm', onClick: () => openInvoiceDetailModal(ctx, inv) }, 'Open / Pay'))
                   );
                 })
-              : [el('tr', {}, el('td', { colspan: '7', className: 'empty-state' }, 'No matching invoices found.'))])
+              : [el('tr', {}, el('td', { colspan: '9', className: 'empty-state' }, 'No matching invoices found.'))])
           )
         )
       )
@@ -1243,7 +1259,7 @@ function renderFirmTab(ctx) {
 
   const field = (lbl, inp, full = false) => el('div', { className: full ? 'field field-full' : 'field' }, el('label', {}, lbl), inp);
 
-  const ver = appState.appVersion || { versionName: '1.2.6', versionCode: 10 };
+  const ver = appState.appVersion || { versionName: '1.2.7', versionCode: 11 };
   const updCfg = appState.updateConfig || { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' };
   const manifestUrlIn = el('input', {
     className: 'field-input mono',
@@ -1414,7 +1430,7 @@ function renderFirmTab(ctx) {
 
 function renderAboutTab(ctx) {
   const cfg = getServerConfig();
-  const ver = appState.appVersion || { versionName: '1.2.6', versionCode: 10, releasedAt: '', releaseNotes: '' };
+  const ver = appState.appVersion || { versionName: '1.2.7', versionCode: 11, releasedAt: '', releaseNotes: '' };
   const updCfg = appState.updateConfig || { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' };
   const manifestUrlIn = el('input', {
     className: 'field-input mono',
@@ -1740,7 +1756,7 @@ function renderApp() {
             ctx.perms.summary
           ),
           el('div', { className: 'mono', style: { fontSize: '10px', opacity: '0.7', marginTop: '4px' } },
-            `v${appState.appVersion?.versionName || '1.2.6'} (Build ${appState.appVersion?.versionCode || 10})`
+            `v${appState.appVersion?.versionName || '1.2.7'} (Build ${appState.appVersion?.versionCode || 11})`
           ),
           el('button', {
             className: 'btn btn-sm',

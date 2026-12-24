@@ -480,11 +480,62 @@ fun InvoiceDetailScreen(
                                 }
                             }
 
+                            if (invoice.hasReimbursements) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(
+                                    text = "REIMBURSEMENT OF EXPENSES (PURE AGENT — NON-GST)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.gold
+                                )
+                                Text(
+                                    text = "Paid directly to Govt. / third party on client's behalf; excluded from GST & fee turnover.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (invoice.reimbursements.isNotEmpty()) {
+                                    invoice.reimbursements.forEachIndexed { rIdx, rItem ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${rIdx + 1}. ${rItem.description}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                val meta = buildList {
+                                                    if (rItem.category.isNotBlank()) add(rItem.category)
+                                                    if (rItem.referenceNo.isNotBlank()) add("Ref: ${rItem.referenceNo}")
+                                                    add("Non-GST")
+                                                }.joinToString(" • ")
+                                                Text(
+                                                    text = meta,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = CurrencyFormatter.formatInr(rItem.amountPaise),
+                                                style = FinancialTypography.figureMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        if (rIdx < invoice.reimbursements.lastIndex) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        }
+                                    }
+                                }
+                            }
+
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                             // Tax & Balance Breakdown
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val invDiscount = invoice.effectiveDiscountPaise()
+                                val invReimb = invoice.effectiveReimbursementPaise()
                                 if (invDiscount > 0L) {
                                     DetailRow("Gross Fees", CurrencyFormatter.formatInr(invoice.grossSubtotalPaise()))
                                     DetailRow("Less: Discount", "-${CurrencyFormatter.formatInr(invDiscount)}", semantic.gold)
@@ -500,8 +551,12 @@ fun InvoiceDetailScreen(
                                         DetailRow("IGST", CurrencyFormatter.formatInr(invoice.igstPaise))
                                     }
                                     TaxMode.NON_GST -> {
+                                        DetailRow("Professional Fees", CurrencyFormatter.formatInr(invoice.subtotalPaise))
                                         DetailRow("GST Status", "Not Applicable (Non-GST)")
                                     }
+                                }
+                                if (invReimb > 0L) {
+                                    DetailRow("Add: Reimbursements (Non-GST)", CurrencyFormatter.formatInr(invReimb), semantic.gold)
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),

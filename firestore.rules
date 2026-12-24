@@ -163,6 +163,8 @@ service cloud.firestore {
              data.taxMode is string && data.taxMode in ['INTRA_STATE', 'INTER_STATE', 'NON_GST'] &&
              data.items is list && data.items.size() >= 1 && data.items.size() <= 25 && data.items[0] is map &&
              (!('discountPaise' in data) || isNonNegMoney(data.discountPaise)) &&
+             (!('reimbursementPaise' in data) || isNonNegMoney(data.reimbursementPaise)) &&
+             (!('reimbursements' in data) || (data.reimbursements is list && data.reimbursements.size() <= 20)) &&
              isNonNegMoney(data.subtotalPaise) &&
              isNonNegMoney(data.cgstPaise) &&
              isNonNegMoney(data.sgstPaise) &&
@@ -379,7 +381,7 @@ service cloud.firestore {
                          'userId', 'invoiceNumber', 'invoiceType', 'clientId', 'clientName',
                          'clientEmail', 'clientGstin', 'clientPan', 'clientAddress', 'clientStateName',
                          'clientStateCode', 'financialYear', 'issueDate', 'dueDate', 'taxMode',
-                         'items', 'discountPaise', 'subtotalPaise', 'cgstPaise', 'sgstPaise', 'igstPaise',
+                         'items', 'discountPaise', 'reimbursements', 'reimbursementPaise', 'subtotalPaise', 'cgstPaise', 'sgstPaise', 'igstPaise',
                          'totalTaxPaise', 'grandTotalPaise', 'amountPaidPaise',
                          'tdsDeductedPaise', 'status', 'notes', 'reminderEnabled',
                          'reminderIntervalDays', 'initialEmailSentDate', 'lastReminderSentDate',
@@ -409,7 +411,7 @@ service cloud.firestore {
                             'invoiceNumber', 'invoiceType', 'clientId', 'clientName',
                             'clientEmail', 'clientGstin', 'clientPan', 'clientAddress',
                             'clientStateName', 'clientStateCode', 'financialYear',
-                            'issueDate', 'dueDate', 'taxMode', 'items', 'discountPaise', 'subtotalPaise',
+                            'issueDate', 'dueDate', 'taxMode', 'items', 'discountPaise', 'reimbursements', 'reimbursementPaise', 'subtotalPaise',
                             'cgstPaise', 'sgstPaise', 'igstPaise', 'totalTaxPaise',
                             'grandTotalPaise', 'status', 'notes', 'reminderEnabled',
                             'reminderIntervalDays', 'updatedAt'

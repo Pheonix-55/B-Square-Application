@@ -1,6 +1,6 @@
 {
-  "versionName": "1.2.6",
-  "versionCode": 10,
-  "releasedAt": "2026-12-16T12:35:00Z",
-  "releaseNotes": "Fixed Windows A4 Invoice and Client Ledger PDFs to generate and embed a crisp Dynamic UPI Payment QR Code alongside bank remittance details and live modal preview."
+  "versionName": "1.2.7",
+  "versionCode": 11,
+  "releasedAt": "2026-12-24T10:45:00Z",
+  "releaseNotes": "Added Pure-Agent Reimbursement of Expenses column/section (Income Tax/GST challans, ROC fees, penalties) on Android and Windows invoices, PDFs, and Excel exports — excluded from GST and fee turnover while included in client receivable."
 }

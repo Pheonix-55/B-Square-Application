@@ -598,15 +598,93 @@ object InvoicePdfGenerator {
             canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, strokePaint)
         }
 
+        // === REIMBURSEMENT OF EXPENSES TABLE (PURE AGENT — NON-GST / EXCLUDED FROM TURNOVER) ===
+        val invReimbursements = invoice.reimbursements
+        val invReimbTotal = invoice.effectiveReimbursementPaise()
+        if (invReimbursements.isNotEmpty() || invReimbTotal > 0L) {
+            if (y + 62f > BOTTOM_SAFE_Y) {
+                y = startNextPage()
+            }
+            y += 14f
+            canvas.drawText(
+                "REIMBURSEMENT OF EXPENSES (PURE AGENT — NON-TAXABLE / EXCLUDED FROM TURNOVER)",
+                MARGIN,
+                y,
+                sectionLabelPaint
+            )
+            y += 7f
+
+            val rColSr = MARGIN
+            val rColDesc = MARGIN + 22f
+            val rColCat = MARGIN + 260f
+            val rColRef = MARGIN + 372f
+            val rColAmt = PAGE_WIDTH - MARGIN
+
+            fillPaint.color = colorNavyLight
+            canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 19f, fillPaint)
+            val rthL = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 7.2f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val rthR = Paint(rthL).apply { textAlign = Paint.Align.RIGHT }
+            val rty = y + 12.5f
+            canvas.drawText("#", rColSr + 4f, rty, rthL)
+            canvas.drawText("PARTICULARS (GOVT. / THIRD-PARTY PAYMENT)", rColDesc, rty, rthL)
+            canvas.drawText("CATEGORY", rColCat, rty, rthL)
+            canvas.drawText("CHALLAN / REF NO.", rColRef, rty, rthL)
+            canvas.drawText("AMOUNT", rColAmt - 4f, rty, rthR)
+            y += 19f
+
+            if (invReimbursements.isNotEmpty()) {
+                invReimbursements.forEachIndexed { idx, rItem ->
+                    val descLines = wrapText(rItem.description, bodyPaint, 226f).take(3)
+                    val rHeight = maxOf(21f, descLines.size * 11f + 9f)
+                    if (y + rHeight > BOTTOM_SAFE_Y) {
+                        y = startNextPage()
+                    }
+                    if (idx % 2 == 1) {
+                        fillPaint.color = colorRowAlt
+                        canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + rHeight, fillPaint)
+                    }
+                    val rBaseY = y + 13f
+                    canvas.drawText("${idx + 1}", rColSr + 4f, rBaseY, mutedPaint)
+                    var dy = rBaseY
+                    descLines.forEach { line ->
+                        canvas.drawText(line, rColDesc, dy, bodyPaint)
+                        dy += 11f
+                    }
+                    canvas.drawText(rItem.category.ifBlank { "Statutory Fee" }.take(20), rColCat, rBaseY, mutedPaint)
+                    canvas.drawText(rItem.referenceNo.ifBlank { "-" }.take(20), rColRef, rBaseY, monoPaint)
+                    canvas.drawText(CurrencyFormatter.formatInr(rItem.amountPaise), rColAmt - 4f, rBaseY, tdRight)
+                    y += rHeight
+                    strokePaint.color = colorRule
+                    strokePaint.strokeWidth = 0.6f
+                    canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, strokePaint)
+                }
+            } else {
+                val rHeight = 22f
+                canvas.drawText("1", rColSr + 4f, y + 13f, mutedPaint)
+                canvas.drawText("Out-of-pocket statutory reimbursements", rColDesc, y + 13f, bodyPaint)
+                canvas.drawText("Statutory Fee", rColCat, y + 13f, mutedPaint)
+                canvas.drawText("-", rColRef, y + 13f, monoPaint)
+                canvas.drawText(CurrencyFormatter.formatInr(invReimbTotal), rColAmt - 4f, y + 13f, tdRight)
+                y += rHeight
+                strokePaint.color = colorRule
+                strokePaint.strokeWidth = 0.6f
+                canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, strokePaint)
+            }
+        }
+
         // === TAX SUMMARY & GRAND TOTAL ===
         val effectiveDiscount = invoice.effectiveDiscountPaise()
-        val estimatedTotalsHeight = if (effectiveDiscount > 0L) 168f else 135f
+        val estimatedTotalsHeight = 140f + (if (effectiveDiscount > 0L) 32f else 0f) + (if (invReimbTotal > 0L) 28f else 0f)
         if (y + estimatedTotalsHeight > BOTTOM_SAFE_Y) {
             y = startNextPage()
         }
         y += 14f
 
-        val totalsLeftX = PAGE_WIDTH - MARGIN - 218f
+        val totalsLeftX = PAGE_WIDTH - MARGIN - 226f
         val totalsRightX = PAGE_WIDTH - MARGIN - 4f
         val wordsMaxWidth = totalsLeftX - MARGIN - 16f
 
@@ -628,6 +706,17 @@ object InvoicePdfGenerator {
                 mutedPaint
             )
             leftTotalsY += 11f
+        }
+        if (invReimbTotal > 0L) {
+            leftTotalsY += 3f
+            wrapText(
+                "Pure-Agent Note: Reimbursements are direct Govt./third-party payments recovered at actuals; no GST charged and excluded from fee turnover.",
+                mutedPaint,
+                wordsMaxWidth
+            ).take(3).forEach { line ->
+                canvas.drawText(line, MARGIN, leftTotalsY, mutedPaint)
+                leftTotalsY += 10.5f
+            }
         }
 
         var rightTotalsY = y
@@ -663,10 +752,13 @@ object InvoicePdfGenerator {
                 drawSummaryRow("IGST", CurrencyFormatter.formatInr(invoice.igstPaise))
             }
             TaxMode.NON_GST -> {
-                if (effectiveDiscount == 0L) {
-                    drawSummaryRow("Subtotal", CurrencyFormatter.formatInr(invoice.subtotalPaise))
+                if (effectiveDiscount == 0L || invReimbTotal > 0L) {
+                    drawSummaryRow("Professional Fees", CurrencyFormatter.formatInr(invoice.subtotalPaise))
                 }
             }
+        }
+        if (invReimbTotal > 0L) {
+            drawSummaryRow("Add: Reimbursements (Non-GST)", CurrencyFormatter.formatInr(invReimbTotal))
         }
         drawSummaryRow("GRAND TOTAL", CurrencyFormatter.formatInr(invoice.grandTotalPaise), bold = true, highlight = true)
 

@@ -74,6 +74,8 @@ import com.example.data.Invoice
 import com.example.data.InvoiceLineItem
 import com.example.data.InvoiceStatus
 import com.example.data.InvoiceType
+import com.example.data.ReimbursementCatalog
+import com.example.data.ReimbursementItem
 import com.example.data.ReminderCadence
 import com.example.data.TaxMode
 import com.example.ui.theme.FinancialTypography
@@ -88,6 +90,15 @@ private data class EditableLineItem(
     val rateRupeesText: String,
     val discountRupeesText: String = "",
     val gstPercent: Long
+)
+
+private data class EditableReimbursementItem(
+    val key: Long,
+    val description: String,
+    val category: String,
+    val referenceNo: String,
+    val amountRupeesText: String,
+    val refHint: String = "Challan / CIN / SRN No."
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -207,6 +218,22 @@ fun InvoiceEditorScreen(
             }
         }
     }
+    var nextReimbKey by remember { mutableStateOf(1000L) }
+    val reimbursementItems = remember {
+        mutableStateListOf<EditableReimbursementItem>().apply {
+            existingInvoice?.reimbursements?.forEachIndexed { idx, item ->
+                add(
+                    EditableReimbursementItem(
+                        key = 500L + idx.toLong(),
+                        description = item.description,
+                        category = item.category.ifBlank { "Statutory / Govt Fee" },
+                        referenceNo = item.referenceNo,
+                        amountRupeesText = CurrencyFormatter.paiseToEditableRupees(item.amountPaise)
+                    )
+                )
+            }
+        }
+    }
 
     var showClientPicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -268,7 +295,16 @@ fun InvoiceEditorScreen(
     val cgstPaise = if (applyGst && taxMode == TaxMode.INTRA_STATE) totalTaxPaise / 2L else 0L
     val sgstPaise = if (applyGst && taxMode == TaxMode.INTRA_STATE) totalTaxPaise - cgstPaise else 0L
     val igstPaise = if (applyGst && taxMode == TaxMode.INTER_STATE) totalTaxPaise else 0L
-    val grandTotalPaise = subtotalPaise + totalTaxPaise
+    val computedReimbursements = reimbursementItems.map { editable ->
+        ReimbursementItem(
+            description = editable.description.trim(),
+            category = editable.category.ifBlank { "Statutory / Govt Fee" }.trim(),
+            referenceNo = editable.referenceNo.trim(),
+            amountPaise = CurrencyFormatter.parseRupeesToPaise(editable.amountRupeesText)
+        )
+    }
+    val reimbursementTotalPaise = computedReimbursements.sumOf { it.amountPaise }
+    val grandTotalPaise = subtotalPaise + totalTaxPaise + reimbursementTotalPaise
 
     fun buildAndSubmit(targetStatus: InvoiceStatus) {
         val client = selectedClient
@@ -289,6 +325,12 @@ fun InvoiceEditorScreen(
             validationError = "Maximum 25 service line items allowed per invoice."
             return
         }
+        val validReimbursements = computedReimbursements.filter { it.description.isNotBlank() && it.amountPaise > 0L }
+        if (validReimbursements.size > 20) {
+            validationError = "Maximum 20 reimbursement items allowed per invoice."
+            return
+        }
+        val validReimbPaise = validReimbursements.sumOf { it.amountPaise }
         val validDiscount = validItems.sumOf { it.discountPaise }
         val validSub = validItems.sumOf { it.taxablePaise }
         val validTax = validItems.sumOf { it.taxPaise }
@@ -313,12 +355,14 @@ fun InvoiceEditorScreen(
             taxMode = if (applyGst) taxMode.name else TaxMode.NON_GST.name,
             items = validItems,
             discountPaise = validDiscount,
+            reimbursements = validReimbursements,
+            reimbursementPaise = validReimbPaise,
             subtotalPaise = validSub,
             cgstPaise = validCgst,
             sgstPaise = validSgst,
             igstPaise = validIgst,
             totalTaxPaise = validTax,
-            grandTotalPaise = validSub + validTax,
+            grandTotalPaise = validSub + validTax + validReimbPaise,
             status = targetStatus.name,
             notes = notes.trim(),
             reminderEnabled = reminderEnabled,
@@ -940,6 +984,144 @@ fun InvoiceEditorScreen(
                 }
             }
 
+            // 4b. Reimbursement of Expenses (Pure Agent — Non-GST / Excluded from Turnover)
+            item(key = "reimbursements_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "REIMBURSEMENT OF EXPENSES (${reimbursementItems.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.gold
+                            )
+                            Text(
+                                text = "Pure-agent payments to Govt./third party (challans, penalties, statutory fees) — 0% GST & excluded from fee turnover",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        AssistChip(
+                            onClick = {
+                                if (reimbursementItems.size < 20) {
+                                    reimbursementItems.add(
+                                        EditableReimbursementItem(
+                                            key = nextReimbKey++,
+                                            description = "",
+                                            category = "Statutory / Govt Fee",
+                                            referenceNo = "",
+                                            amountRupeesText = ""
+                                        )
+                                    )
+                                }
+                            },
+                            label = { Text("Add") },
+                            leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("editor_add_reimbursement_button")
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ReimbursementCatalog.presets, key = { it.title }) { preset ->
+                            AssistChip(
+                                onClick = {
+                                    if (reimbursementItems.size < 20) {
+                                        reimbursementItems.add(
+                                            EditableReimbursementItem(
+                                                key = nextReimbKey++,
+                                                description = preset.title,
+                                                category = preset.category,
+                                                referenceNo = "",
+                                                amountRupeesText = "",
+                                                refHint = preset.refHint
+                                            )
+                                        )
+                                    }
+                                },
+                                label = { Text("+ ${preset.category}") },
+                                modifier = Modifier.testTag("reimb_preset_${preset.category.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(reimbursementItems.indices.toList(), key = { idx -> reimbursementItems[idx].key }) { idx ->
+                val reimb = reimbursementItems[idx]
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Reimbursement #${idx + 1} • Non-GST",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = semantic.gold,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            IconButton(
+                                onClick = { reimbursementItems.removeAt(idx) },
+                                modifier = Modifier.testTag("reimb_delete_$idx")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = "Remove reimbursement item ${idx + 1}",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = reimb.description,
+                            onValueChange = { reimbursementItems[idx] = reimb.copy(description = it.take(200)) },
+                            label = { Text("Particulars (e.g., Income Tax Challan / Penalty) *") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("reimb_desc_$idx")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = reimb.referenceNo,
+                                onValueChange = { reimbursementItems[idx] = reimb.copy(referenceNo = it.take(80)) },
+                                label = { Text("Ref / CIN / SRN") },
+                                placeholder = { Text(reimb.refHint) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .testTag("reimb_ref_$idx")
+                            )
+                            OutlinedTextField(
+                                value = reimb.amountRupeesText,
+                                onValueChange = { v ->
+                                    if (v.all { it.isDigit() || it == '.' } && v.count { it == '.' } <= 1) {
+                                        reimbursementItems[idx] = reimb.copy(amountRupeesText = v)
+                                    }
+                                },
+                                label = { Text("Amount (₹) *") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .testTag("reimb_amount_$idx")
+                            )
+                        }
+                    }
+                }
+            }
+
             // 5. Tax & Grand Total Summary Card
             item(key = "totals_card") {
                 Card(
@@ -959,7 +1141,7 @@ fun InvoiceEditorScreen(
                             SummaryLine("Total Discount", "-${CurrencyFormatter.formatInr(totalDiscountPaise)}")
                         }
                         if (applyGst) {
-                            SummaryLine("Taxable Value", CurrencyFormatter.formatInr(subtotalPaise))
+                            SummaryLine("Taxable Fees Value", CurrencyFormatter.formatInr(subtotalPaise))
                             if (taxMode == TaxMode.INTRA_STATE) {
                                 SummaryLine("CGST", CurrencyFormatter.formatInr(cgstPaise))
                                 SummaryLine("SGST", CurrencyFormatter.formatInr(sgstPaise))
@@ -967,7 +1149,18 @@ fun InvoiceEditorScreen(
                                 SummaryLine("IGST", CurrencyFormatter.formatInr(igstPaise))
                             }
                         } else if (totalDiscountPaise == 0L) {
-                            SummaryLine("Subtotal (Non-GST)", CurrencyFormatter.formatInr(subtotalPaise))
+                            SummaryLine("Professional Fees (Non-GST)", CurrencyFormatter.formatInr(subtotalPaise))
+                        }
+                        if (reimbursementTotalPaise > 0L) {
+                            SummaryLine(
+                                "Add: Reimbursements (Non-GST)",
+                                CurrencyFormatter.formatInr(reimbursementTotalPaise)
+                            )
+                            Text(
+                                text = "Pure-agent recovery paid to Govt./third party — excluded from GST & fee revenue.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         HorizontalDivider(color = semantic.gold.copy(alpha = 0.35f))
                         Row(

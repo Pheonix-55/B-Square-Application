@@ -45,6 +45,8 @@ sealed interface UiState<out T> {
 
 data class DashboardMetrics(
     val totalBilledPaise: Long = 0L,
+    val totalFeeRevenuePaise: Long = 0L,
+    val totalReimbursementPaise: Long = 0L,
     val totalCollectedPaise: Long = 0L,
     val totalTdsPaise: Long = 0L,
     val totalOutstandingPaise: Long = 0L,
@@ -146,6 +148,8 @@ class BillingViewModel(
 
                 val metrics = DashboardMetrics(
                     totalBilledPaise = issuedAndActive.sumOf { it.grandTotalPaise },
+                    totalFeeRevenuePaise = issuedAndActive.sumOf { it.feeTotalInclTaxPaise },
+                    totalReimbursementPaise = issuedAndActive.sumOf { it.effectiveReimbursementPaise() },
                     totalCollectedPaise = issuedAndActive.sumOf { it.amountPaidPaise },
                     totalTdsPaise = issuedAndActive.sumOf { it.tdsDeductedPaise },
                     totalOutstandingPaise = issuedAndActive.sumOf { it.balanceDuePaise },

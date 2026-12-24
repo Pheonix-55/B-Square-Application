@@ -18,12 +18,14 @@ import {
   getUserRoleMeta,
   INDIAN_STATES,
   invoiceBalancePaise,
+  invoiceReimbursementPaise,
   isInvoiceOverdue,
   isValidUpiId,
   openWhatsAppWeb,
   paiseToEditable,
   parseRupeesToPaise,
   PAYMENT_MODES,
+  REIMBURSEMENT_PRESETS,
   RETAINER_FREQUENCIES,
   todayIso,
   USER_ROLES,
@@ -315,17 +317,81 @@ export function openInvoiceEditorModal(ctx, existing = null) {
     gstPercent: firm?.gstEnabled ? Number(firm?.defaultGstPercent ?? 18) : 0,
   }]).map((x) => ({ ...x }));
 
+  const reimbursements = (Array.isArray(existing?.reimbursements) ? existing.reimbursements : [])
+    .map((x) => ({
+      description: x.description || '',
+      category: x.category || 'Statutory / Govt Fee',
+      referenceNo: x.referenceNo || '',
+      amountPaise: Number(x.amountPaise || 0),
+    }));
+
   const linesContainer = el('div', {});
+  const reimbContainer = el('div', {});
   const summaryBox = el('div', { className: 'alert-banner alert-gold', style: { marginTop: '12px', marginBottom: '0' } });
 
   function recalcSummary() {
     clearNode(summaryBox);
-    const totals = computeInvoiceTotals(lines, taxSel.value, parseRupeesToPaise(discIn.value));
+    const totals = computeInvoiceTotals(lines, taxSel.value, parseRupeesToPaise(discIn.value), reimbursements);
+    const reimbNote = totals.reimbursementPaise > 0
+      ? `  •  Reimb. (Non-GST): ${formatInr(totals.reimbursementPaise)}`
+      : '';
     summaryBox.appendChild(el('div', {},
-      el('div', { style: { fontSize: '12px', fontWeight: '700' } }, `Taxable: ${formatInr(totals.subtotalPaise)}  •  Tax: ${formatInr(totals.totalTaxPaise)}`),
-      el('div', { className: 'muted', style: { fontSize: '11px' } }, `${lines.length} service line(s) • Synced instantly to Android app`)
+      el('div', { style: { fontSize: '12px', fontWeight: '700' } },
+        `Taxable Fees: ${formatInr(totals.subtotalPaise)}  •  Tax: ${formatInr(totals.totalTaxPaise)}${reimbNote}`
+      ),
+      el('div', { className: 'muted', style: { fontSize: '11px' } },
+        totals.reimbursementPaise > 0
+          ? `${lines.length} fee line(s) + ${totals.reimbursements.length} pure-agent reimbursement(s) (excl. from GST & turnover)`
+          : `${lines.length} service line(s) • Synced instantly to Android app`
+      )
     ));
     summaryBox.appendChild(el('div', { className: 'mono', style: { fontSize: '20px', fontWeight: '700' } }, formatInr(totals.grandTotalPaise)));
+  }
+
+  function renderReimbursements() {
+    clearNode(reimbContainer);
+    reimbursements.forEach((item, idx) => {
+      const rDescIn = el('input', {
+        className: 'field-input',
+        value: item.description || '',
+        placeholder: 'e.g. Income Tax Challan Paid / GST Penalty',
+        onInput: (ev) => { item.description = ev.target.value; },
+      });
+      const rRefIn = el('input', {
+        className: 'field-input mono',
+        value: item.referenceNo || '',
+        placeholder: item.refHint || 'CIN / CPIN / SRN / Ref No.',
+        onInput: (ev) => { item.referenceNo = ev.target.value; },
+      });
+      const rAmtIn = el('input', {
+        className: 'field-input mono',
+        type: 'number',
+        min: '0',
+        step: '0.01',
+        value: paiseToEditable(item.amountPaise || 0),
+        placeholder: 'Amount in ₹',
+        onInput: (ev) => { item.amountPaise = parseRupeesToPaise(ev.target.value); recalcSummary(); },
+      });
+
+      reimbContainer.appendChild(
+        el('div', { className: 'line-item-box', style: { borderColor: '#d7b97d', background: '#fffdf7' } },
+          el('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' } },
+            el('strong', { style: { fontSize: '12px', color: '#8a641c' } }, `Reimbursement #${idx + 1} • ${item.category || 'Statutory Fee'} (0% GST / Non-Turnover)`),
+            el('button', {
+              className: 'btn btn-danger btn-sm',
+              type: 'button',
+              onClick: () => { reimbursements.splice(idx, 1); renderReimbursements(); recalcSummary(); },
+            }, 'Remove')
+          ),
+          el('div', { className: 'form-grid-3' },
+            fieldWrap('Particulars (Govt. / 3rd-Party Payment) *', rDescIn),
+            fieldWrap('Challan / CIN / SRN Ref', rRefIn),
+            fieldWrap('Amount (₹) *', rAmtIn)
+          )
+        )
+      );
+    });
+    recalcSummary();
   }
 
   function renderLines() {
@@ -404,6 +470,7 @@ export function openInvoiceEditorModal(ctx, existing = null) {
   taxSel.addEventListener('change', recalcSummary);
   discIn.addEventListener('input', recalcSummary);
   renderLines();
+  renderReimbursements();
 
   const presetRow = el('div', { className: 'chip-row', style: { marginBottom: '10px' } },
     ...CA_SERVICE_PRESETS.slice(0, 5).map((p) =>
@@ -428,6 +495,29 @@ export function openInvoiceEditorModal(ctx, existing = null) {
     )
   );
 
+  const reimbPresetRow = el('div', { className: 'chip-row', style: { marginBottom: '8px' } },
+    ...REIMBURSEMENT_PRESETS.map((p) =>
+      el('button', {
+        className: 'chip',
+        type: 'button',
+        onClick: () => {
+          if (reimbursements.length >= 20) {
+            ctx.toast('Maximum 20 reimbursement items allowed per invoice.');
+            return;
+          }
+          reimbursements.push({
+            description: p.title,
+            category: p.category,
+            referenceNo: '',
+            amountPaise: 0,
+            refHint: p.refHint,
+          });
+          renderReimbursements();
+        },
+      }, `+ ${p.category}`)
+    )
+  );
+
   async function handleSave(status) {
     const client = activeClients.find((c) => c.id === clientSel.value);
     const validLines = lines.filter((l) => l.description.trim() && l.ratePaise > 0);
@@ -435,6 +525,7 @@ export function openInvoiceEditorModal(ctx, existing = null) {
       ctx.toast('Enter at least one service description with a fee greater than ₹0.');
       return;
     }
+    const validReimbursements = reimbursements.filter((r) => r.description.trim() && r.amountPaise > 0);
     try {
       await saveInvoice(ctx.ownerUid, firm, {
         invoiceNumber: invNoIn.value,
@@ -445,6 +536,7 @@ export function openInvoiceEditorModal(ctx, existing = null) {
         discountPaise: parseRupeesToPaise(discIn.value),
         notes: notesIn.value,
         items: validLines,
+        reimbursements: validReimbursements,
         status,
         reminderEnabled: firm?.defaultReminderEnabled !== false,
         reminderIntervalDays: Number(firm?.defaultReminderIntervalDays || 7),
@@ -479,6 +571,25 @@ export function openInvoiceEditorModal(ctx, existing = null) {
           renderLines();
         },
       }, '+ Add Service Line'),
+      el('div', { style: { marginTop: '16px', paddingTop: '12px', borderTop: '1px solid #e6dfd1' } },
+        el('div', { style: { fontSize: '12px', fontWeight: '700', color: '#B8892E', marginBottom: '2px' } },
+          'REIMBURSEMENT OF EXPENSES (PURE AGENT — NON-GST / EXCLUDED FROM TURNOVER)'
+        ),
+        el('div', { className: 'muted', style: { fontSize: '11.5px', marginBottom: '8px' } },
+          'Direct statutory payments on client’s behalf (Income Tax/GST challans, penalties, ROC/MCA fees). No GST charged & excluded from fee revenue.'
+        ),
+        reimbPresetRow,
+        reimbContainer,
+        el('button', {
+          className: 'btn btn-sm',
+          type: 'button',
+          onClick: () => {
+            if (reimbursements.length >= 20) return;
+            reimbursements.push({ description: '', category: 'Statutory / Govt Fee', referenceNo: '', amountPaise: 0 });
+            renderReimbursements();
+          },
+        }, '+ Add Reimbursement Line')
+      ),
       el('div', { style: { marginTop: '12px' } }, fieldWrap('Notes & Terms', notesIn, true)),
       summaryBox,
     ],
@@ -487,7 +598,7 @@ export function openInvoiceEditorModal(ctx, existing = null) {
       el('button', { className: 'btn', onClick: () => handleSave('DRAFT') }, 'Save Draft'),
       el('button', { className: 'btn btn-primary', onClick: () => handleSave('ISSUED') }, existing ? 'Update & Issue' : 'Issue Invoice'),
     ],
-    '860px'
+    '880px'
   );
 }
 
@@ -684,6 +795,43 @@ export function openInvoiceDetailModal(ctx, invoice) {
         )
       )
     ),
+    (invoiceReimbursementPaise(invoice) > 0 || (invoice.reimbursements || []).length > 0)
+      ? el('div', { className: 'card', style: { marginBottom: '14px', borderColor: '#d7b97d' } },
+          el('div', { className: 'card-header' },
+            el('h3', { className: 'card-title', style: { color: '#8a641c' } }, 'REIMBURSEMENT OF EXPENSES (PURE AGENT — NON-GST / EXCL. TURNOVER)'),
+            el('span', { className: 'mono', style: { fontWeight: '700', color: '#8a641c' } }, formatInr(invoiceReimbursementPaise(invoice)))
+          ),
+          el('div', { className: 'table-wrap' },
+            el('table', {},
+              el('thead', {},
+                el('tr', {},
+                  el('th', {}, 'Particulars'),
+                  el('th', {}, 'Category'),
+                  el('th', {}, 'Challan / Ref No.'),
+                  el('th', { className: 'num-col' }, 'Amount (0% GST)')
+                )
+              ),
+              el('tbody', {},
+                ...((invoice.reimbursements || []).length
+                  ? invoice.reimbursements.map((r) =>
+                      el('tr', {},
+                        el('td', {}, r.description || ''),
+                        el('td', {}, r.category || 'Statutory Fee'),
+                        el('td', { className: 'mono' }, r.referenceNo || '—'),
+                        el('td', { className: 'num-col mono', style: { fontWeight: '600' } }, formatInr(r.amountPaise || 0))
+                      )
+                    )
+                  : [el('tr', {},
+                      el('td', {}, 'Out-of-pocket statutory reimbursements'),
+                      el('td', {}, 'Statutory Fee'),
+                      el('td', {}, '—'),
+                      el('td', { className: 'num-col mono', style: { fontWeight: '600' } }, formatInr(invoiceReimbursementPaise(invoice)))
+                    )])
+              )
+            )
+          )
+        )
+      : null,
     payments.length
       ? el('div', { className: 'card', style: { marginBottom: '12px' } },
           el('div', { className: 'card-header' }, el('h3', { className: 'card-title' }, `PAYMENT RECEIPTS (${payments.length})`)),

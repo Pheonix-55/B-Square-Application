@@ -227,7 +227,7 @@ export function subscribeWorkspace(ownerUid, handlers) {
   return () => unsubs.forEach((u) => { try { u(); } catch { /* noop */ } });
 }
 
-export function computeInvoiceTotals(rawItems, taxMode, discountPaiseInput = 0) {
+export function computeInvoiceTotals(rawItems, taxMode, discountPaiseInput = 0, rawReimbursements = []) {
   const isGst = taxMode !== 'NON_GST';
   const items = rawItems.map((it) => {
     const qty = Math.max(1, Number(it.quantity || 1));
@@ -251,6 +251,17 @@ export function computeInvoiceTotals(rawItems, taxMode, discountPaiseInput = 0) 
     };
   });
 
+  const reimbursements = (Array.isArray(rawReimbursements) ? rawReimbursements : [])
+    .map((r) => ({
+      description: String(r?.description || '').trim().slice(0, 200),
+      category: String(r?.category || 'Statutory / Govt Fee').trim().slice(0, 60),
+      referenceNo: String(r?.referenceNo || '').trim().slice(0, 80),
+      amountPaise: Math.max(0, Math.round(Number(r?.amountPaise || 0))),
+    }))
+    .filter((r) => r.description && r.amountPaise > 0)
+    .slice(0, 20);
+  const reimbursementPaise = reimbursements.reduce((s, r) => s + r.amountPaise, 0);
+
   const rawSubtotal = items.reduce((s, x) => s + x.taxablePaise, 0);
   const disc = Math.min(rawSubtotal, Math.max(0, Math.round(Number(discountPaiseInput || 0))));
   const subtotal = Math.max(0, rawSubtotal - disc);
@@ -263,11 +274,13 @@ export function computeInvoiceTotals(rawItems, taxMode, discountPaiseInput = 0) 
   const cgst = taxMode === 'INTRA_STATE' ? Math.floor(totalTax / 2) : 0;
   const sgst = taxMode === 'INTRA_STATE' ? totalTax - cgst : 0;
   const igst = taxMode === 'INTER_STATE' ? totalTax : 0;
-  const grandTotal = subtotal + totalTax;
+  const grandTotal = subtotal + totalTax + reimbursementPaise;
 
   return {
     items,
     discountPaise: disc,
+    reimbursements,
+    reimbursementPaise,
     subtotalPaise: subtotal,
     cgstPaise: cgst,
     sgstPaise: sgst,
@@ -397,7 +410,7 @@ export async function saveInvoice(ownerUid, firmProfile, form, client, existingI
 
   const taxMode = form.taxMode || (firmProfile?.gstEnabled ? 'INTRA_STATE' : 'NON_GST');
   const invoiceType = taxMode === 'NON_GST' ? 'BILL_OF_SUPPLY' : 'TAX_INVOICE';
-  const totals = computeInvoiceTotals(form.items, taxMode, form.discountPaise || 0);
+  const totals = computeInvoiceTotals(form.items, taxMode, form.discountPaise || 0, form.reimbursements || []);
   if (totals.grandTotalPaise <= 0) throw new Error('Invoice total must be greater than ₹0.');
 
   const status = form.status === 'DRAFT' ? 'DRAFT' : 'ISSUED';

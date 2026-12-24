@@ -8,6 +8,7 @@ import {
   formatDisplayDate,
   formatInr,
   invoiceBalancePaise,
+  invoiceReimbursementPaise,
   isValidUpiId,
   resolvedHeaderEmail,
   resolvedSignatory,
@@ -98,16 +99,22 @@ export function printInvoiceDocument(firm, invoice) {
     )
   );
 
+  const reimbTotal = invoiceReimbursementPaise(invoice);
+  const reimbItems = Array.isArray(invoice.reimbursements) ? invoice.reimbursements : [];
+
   const totalsRows = [];
   if (Number(invoice.discountPaise || 0) > 0) {
     totalsRows.push(['Discount', `-${formatInr(invoice.discountPaise)}`]);
   }
-  totalsRows.push(['Taxable Value', formatInr(invoice.subtotalPaise || 0)]);
+  totalsRows.push([isGst ? 'Taxable Value' : 'Professional Fees', formatInr(invoice.subtotalPaise || 0)]);
   if (invoice.taxMode === 'INTRA_STATE') {
     totalsRows.push(['CGST', formatInr(invoice.cgstPaise || 0)]);
     totalsRows.push(['SGST', formatInr(invoice.sgstPaise || 0)]);
   } else if (invoice.taxMode === 'INTER_STATE') {
     totalsRows.push(['IGST', formatInr(invoice.igstPaise || 0)]);
+  }
+  if (reimbTotal > 0) {
+    totalsRows.push(['Add: Reimbursements (Non-GST)', formatInr(reimbTotal)]);
   }
   totalsRows.push(['Grand Total', formatInr(invoice.grandTotalPaise || 0), true]);
   if (Number(invoice.amountPaidPaise || 0) > 0) {
@@ -185,9 +192,51 @@ export function printInvoiceDocument(firm, invoice) {
         ),
         el('tbody', {}, ...tableRows)
       ),
+      (reimbItems.length > 0 || reimbTotal > 0)
+        ? el('div', { style: { marginTop: '12px' } },
+            el('div', { style: { fontSize: '9.5px', fontWeight: '700', color: '#8A641C', letterSpacing: '0.06em', marginBottom: '4px' } },
+              'REIMBURSEMENT OF EXPENSES (PURE AGENT — NON-TAXABLE / EXCLUDED FROM TURNOVER)'
+            ),
+            el('table', { className: 'a4-table' },
+              el('thead', {},
+                el('tr', {},
+                  el('th', {}, '#'),
+                  el('th', {}, 'Particulars (Govt. / Third-Party Payment)'),
+                  el('th', {}, 'Category'),
+                  el('th', {}, 'Challan / Ref No.'),
+                  el('th', { className: 'num-col' }, 'Amount (0% GST)')
+                )
+              ),
+              el('tbody', {},
+                ...(reimbItems.length
+                  ? reimbItems.map((r, rIdx) =>
+                      el('tr', {},
+                        el('td', {}, String(rIdx + 1)),
+                        el('td', {}, r.description || ''),
+                        el('td', {}, r.category || 'Statutory Fee'),
+                        el('td', { className: 'mono' }, r.referenceNo || '—'),
+                        el('td', { className: 'num-col mono', style: { fontWeight: '600' } }, formatInr(r.amountPaise || 0))
+                      )
+                    )
+                  : [el('tr', {},
+                      el('td', {}, '1'),
+                      el('td', {}, 'Out-of-pocket statutory reimbursements'),
+                      el('td', {}, 'Statutory Fee'),
+                      el('td', { className: 'mono' }, '—'),
+                      el('td', { className: 'num-col mono', style: { fontWeight: '600' } }, formatInr(reimbTotal))
+                    )])
+              )
+            )
+          )
+        : null,
       el('div', { style: { marginTop: '10px', fontWeight: '600' } },
         `Amount in Words: ${amountInWordsIndian(invoice.grandTotalPaise || 0)}`
       ),
+      reimbTotal > 0
+        ? el('div', { className: 'muted', style: { fontSize: '9.5px', marginTop: '3px' } },
+            'Pure-Agent Note: Reimbursements are direct Govt./third-party payments recovered at actuals; no GST charged and excluded from firm fee turnover.'
+          )
+        : null,
       el('table', { className: 'a4-table a4-totals' },
         el('tbody', {},
           ...totalsRows.map(([lbl, val, bold]) =>

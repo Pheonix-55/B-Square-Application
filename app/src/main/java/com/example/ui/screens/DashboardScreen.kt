@@ -605,6 +605,31 @@ fun DashboardScreen(
                         )
                     }
                 }
+                if (metrics.totalReimbursementPaise > 0L) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        KpiMetricCard(
+                            label = "Fee Revenue (excl. Reimb.)",
+                            value = CurrencyFormatter.formatCompactInr(metrics.totalFeeRevenuePaise),
+                            sublabel = "Professional fees incl. GST",
+                            icon = Icons.Filled.AccountBalance,
+                            accentColor = semantic.issued,
+                            accentContainer = semantic.issuedContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        KpiMetricCard(
+                            label = "Pure-Agent Reimb.",
+                            value = CurrencyFormatter.formatCompactInr(metrics.totalReimbursementPaise),
+                            sublabel = "Non-GST • Excl. from turnover",
+                            icon = Icons.Filled.AccountBalanceWallet,
+                            accentColor = semantic.gold,
+                            accentContainer = semantic.goldContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
 

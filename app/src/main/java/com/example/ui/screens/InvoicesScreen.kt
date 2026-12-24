@@ -87,13 +87,22 @@ fun InvoicesScreen(
                 inv.invoiceNumber.lowercase().contains(q) ||
                 inv.clientName.lowercase().contains(q) ||
                 inv.financialYear.lowercase().contains(q) ||
-                inv.items.any { it.description.lowercase().contains(q) }
+                inv.items.any { it.description.lowercase().contains(q) } ||
+                inv.reimbursements.any {
+                    it.description.lowercase().contains(q) || it.referenceNo.lowercase().contains(q)
+                }
             matchesFilter && matchesSearch
         }
     }
 
-    val filteredSum = remember(filtered) {
-        filtered.filter { it.parsedStatus != InvoiceStatus.CANCELLED }.sumOf { it.grandTotalPaise }
+    val filteredNonCancelled = remember(filtered) {
+        filtered.filter { it.parsedStatus != InvoiceStatus.CANCELLED }
+    }
+    val filteredSum = remember(filteredNonCancelled) {
+        filteredNonCancelled.sumOf { it.grandTotalPaise }
+    }
+    val filteredReimbSum = remember(filteredNonCancelled) {
+        filteredNonCancelled.sumOf { it.effectiveReimbursementPaise() }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -154,6 +163,13 @@ fun InvoicesScreen(
                         style = FinancialTypography.codeLabel,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    if (filteredReimbSum > 0L) {
+                        Text(
+                            text = "Incl. Reimb. (Non-GST): ${CurrencyFormatter.formatInr(filteredReimbSum)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

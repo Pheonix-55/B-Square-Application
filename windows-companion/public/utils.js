@@ -68,6 +68,15 @@ export const CA_SERVICE_PRESETS = [
   { title: 'Management Consulting & Business Advisory', sacCode: '998311', rateRupees: 15000, gstPercent: 18 },
 ];
 
+export const REIMBURSEMENT_PRESETS = [
+  { title: 'Income Tax Challan Paid', category: 'Income Tax Challan', refHint: 'CIN / BSR / Challan No.' },
+  { title: 'GST Challan Paid', category: 'GST Challan', refHint: 'CPIN / CIN' },
+  { title: 'ROC / MCA Filing Fee', category: 'ROC / MCA Fee', refHint: 'SRN' },
+  { title: 'Late Fee / Penalty Paid', category: 'Late Fee / Penalty', refHint: 'Challan / Ref No.' },
+  { title: 'Stamp Duty / Govt. Fee', category: 'Stamp Duty / Govt Fee', refHint: 'Receipt / GRN No.' },
+  { title: 'Other Third-Party Reimbursement', category: 'Other Reimbursement', refHint: 'Voucher / Ref No.' },
+];
+
 export const USER_ROLES = [
   {
     value: 'ADMIN',
@@ -352,6 +361,21 @@ export function amountInWordsIndian(paise) {
 export function invoiceBalancePaise(inv) {
   const settled = Number(inv.amountPaidPaise || 0) + Number(inv.tdsDeductedPaise || 0);
   return Math.max(0, Number(inv.grandTotalPaise || 0) - settled);
+}
+
+export function invoiceReimbursementPaise(inv) {
+  if (!inv) return 0;
+  const direct = Number(inv.reimbursementPaise || 0);
+  if (direct > 0) return direct;
+  if (Array.isArray(inv.reimbursements)) {
+    return inv.reimbursements.reduce((s, r) => s + Math.max(0, Math.round(Number(r?.amountPaise || 0))), 0);
+  }
+  return 0;
+}
+
+export function invoiceFeeRevenuePaise(inv) {
+  if (!inv) return 0;
+  return Math.max(0, Number(inv.subtotalPaise || 0) + Number(inv.totalTaxPaise || 0));
 }
 
 export function isInvoiceOverdue(inv) {

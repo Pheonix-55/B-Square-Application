@@ -41,6 +41,7 @@ data class MonthlyRevenueRow(
     val taxablePaise: Long,
     val gstPaise: Long,
     val totalRevenuePaise: Long,
+    val reimbursementPaise: Long,
     val collectedPaise: Long,
     val tdsPaise: Long,
     val outstandingPaise: Long
@@ -54,6 +55,7 @@ data class ClientRevenueRow(
     val taxablePaise: Long,
     val gstPaise: Long,
     val totalRevenuePaise: Long,
+    val reimbursementPaise: Long,
     val collectedPaise: Long,
     val tdsPaise: Long,
     val outstandingPaise: Long
@@ -74,6 +76,8 @@ data class RevenueExportDataset(
     val igstPaise: Long,
     val totalTaxPaise: Long,
     val totalRevenuePaise: Long,
+    val totalReimbursementPaise: Long,
+    val totalGrandReceivablePaise: Long,
     val totalCollectedPaise: Long,
     val totalTdsPaise: Long,
     val totalSettledPaise: Long,
@@ -149,7 +153,9 @@ object RevenueExcelExporter {
         val sgstPaise = filteredInvoices.sumOf { it.sgstPaise }
         val igstPaise = filteredInvoices.sumOf { it.igstPaise }
         val totalTaxPaise = filteredInvoices.sumOf { it.totalTaxPaise }
-        val totalRevenuePaise = filteredInvoices.sumOf { it.grandTotalPaise }
+        val totalRevenuePaise = filteredInvoices.sumOf { it.feeTotalInclTaxPaise }
+        val totalReimbursementPaise = filteredInvoices.sumOf { it.effectiveReimbursementPaise() }
+        val totalGrandReceivablePaise = filteredInvoices.sumOf { it.grandTotalPaise }
         val totalCollectedPaise = filteredInvoices.sumOf { it.amountPaidPaise }
         val totalTdsPaise = filteredInvoices.sumOf { it.tdsDeductedPaise }
         val totalSettledPaise = totalCollectedPaise + totalTdsPaise
@@ -177,7 +183,8 @@ object RevenueExcelExporter {
                     discountPaise = invs.sumOf { it.effectiveDiscountPaise() },
                     taxablePaise = invs.sumOf { it.subtotalPaise },
                     gstPaise = invs.sumOf { it.totalTaxPaise },
-                    totalRevenuePaise = invs.sumOf { it.grandTotalPaise },
+                    totalRevenuePaise = invs.sumOf { it.feeTotalInclTaxPaise },
+                    reimbursementPaise = invs.sumOf { it.effectiveReimbursementPaise() },
                     collectedPaise = invs.sumOf { it.amountPaidPaise },
                     tdsPaise = invs.sumOf { it.tdsDeductedPaise },
                     outstandingPaise = invs.sumOf { it.balanceDuePaise }
@@ -196,7 +203,8 @@ object RevenueExcelExporter {
                     discountPaise = invs.sumOf { it.effectiveDiscountPaise() },
                     taxablePaise = invs.sumOf { it.subtotalPaise },
                     gstPaise = invs.sumOf { it.totalTaxPaise },
-                    totalRevenuePaise = invs.sumOf { it.grandTotalPaise },
+                    totalRevenuePaise = invs.sumOf { it.feeTotalInclTaxPaise },
+                    reimbursementPaise = invs.sumOf { it.effectiveReimbursementPaise() },
                     collectedPaise = invs.sumOf { it.amountPaidPaise },
                     tdsPaise = invs.sumOf { it.tdsDeductedPaise },
                     outstandingPaise = invs.sumOf { it.balanceDuePaise }
@@ -226,6 +234,8 @@ object RevenueExcelExporter {
             igstPaise = igstPaise,
             totalTaxPaise = totalTaxPaise,
             totalRevenuePaise = totalRevenuePaise,
+            totalReimbursementPaise = totalReimbursementPaise,
+            totalGrandReceivablePaise = totalGrandReceivablePaise,
             totalCollectedPaise = totalCollectedPaise,
             totalTdsPaise = totalTdsPaise,
             totalSettledPaise = totalSettledPaise,
@@ -371,19 +381,21 @@ object RevenueExcelExporter {
         }
 
         val kpiRows: List<Triple<String, Long, String>> = listOf(
-            Triple("Gross Total Revenue Billed", dataset.totalRevenuePaise, "${dataset.invoices.size} active invoices"),
+            Triple("Professional Fee Revenue (excl. Reimb.)", dataset.totalRevenuePaise, "${dataset.invoices.size} active invoices • Fee turnover incl. GST"),
             Triple("Taxable Professional Fees", dataset.taxablePaise, "Net pre-GST fee value (after discount)"),
             Triple("Total Discounts Given", dataset.totalDiscountPaise, "Aggregate line-item discounts across invoices"),
             Triple("CGST Billed", dataset.cgstPaise, "Intra-state Central GST"),
             Triple("SGST Billed", dataset.sgstPaise, "Intra-state State GST"),
             Triple("IGST Billed", dataset.igstPaise, "Inter-state Integrated GST"),
             Triple("Total GST Billed", dataset.totalTaxPaise, "CGST + SGST + IGST"),
+            Triple("Reimbursements (Pure Agent, Non-GST)", dataset.totalReimbursementPaise, "Govt./third-party recoveries — excluded from revenue & GST"),
+            Triple("Total Receivable (Grand Total)", dataset.totalGrandReceivablePaise, "Fee Revenue + Pure-Agent Reimbursements"),
             Triple("Fees Collected (Bank / UPI / Cash)", dataset.totalCollectedPaise, "${dataset.payments.size} receipt entries"),
             Triple("TDS Deducted u/s 194J", dataset.totalTdsPaise, "Claimable in Form 26AS"),
             Triple("Total Settled (Cash + TDS)", dataset.totalSettledPaise, "Fees Collected + TDS"),
             Triple("Outstanding Receivables", dataset.totalOutstandingPaise, "Unpaid invoice balance"),
             Triple("Approved Expenses", dataset.approvedExpensePaise, "${dataset.expenses.count { it.parsedStatus == ExpenseStatus.APPROVED }} approved entries"),
-            Triple("Net Revenue Surplus (Billed - Approved Spend)", dataset.netSurplusPaise, "Gross Revenue minus Approved Expenses")
+            Triple("Net Revenue Surplus (Fee Rev. - Approved Spend)", dataset.netSurplusPaise, "Professional Fee Revenue minus Approved Expenses")
         )
 
         kpiRows.forEachIndexed { index, (label, paise, note) ->
@@ -538,7 +550,7 @@ object RevenueExcelExporter {
         val sheet = SheetBuilder(
             colWidths = listOf(
                 18.0, 22.0, 14.0, 14.0, 13.0, 28.0, 18.0, 22.0, 15.0,
-                15.0, 17.0, 14.0, 14.0, 14.0, 16.0, 19.0, 17.0, 15.0, 17.0
+                15.0, 17.0, 14.0, 14.0, 14.0, 16.0, 18.0, 19.0, 19.0, 17.0, 15.0, 17.0
             )
         )
 
@@ -558,10 +570,12 @@ object RevenueExcelExporter {
             r.str(13, "SGST (₹)", STYLE_TABLE_HEADER)
             r.str(14, "IGST (₹)", STYLE_TABLE_HEADER)
             r.str(15, "Total GST (₹)", STYLE_TABLE_HEADER)
-            r.str(16, "Total Revenue (₹)", STYLE_TABLE_HEADER)
-            r.str(17, "Amount Received (₹)", STYLE_TABLE_HEADER)
-            r.str(18, "TDS u/s 194J (₹)", STYLE_TABLE_HEADER)
-            r.str(19, "Balance Due (₹)", STYLE_TABLE_HEADER)
+            r.str(16, "Fee Revenue (₹)", STYLE_TABLE_HEADER)
+            r.str(17, "Reimb. Non-GST (₹)", STYLE_TABLE_HEADER)
+            r.str(18, "Grand Total (₹)", STYLE_TABLE_HEADER)
+            r.str(19, "Amount Received (₹)", STYLE_TABLE_HEADER)
+            r.str(20, "TDS u/s 194J (₹)", STYLE_TABLE_HEADER)
+            r.str(21, "Balance Due (₹)", STYLE_TABLE_HEADER)
         }
 
         if (dataset.invoices.isEmpty()) {
@@ -590,10 +604,12 @@ object RevenueExcelExporter {
                     r.currency(13, inv.sgstPaise, sCur)
                     r.currency(14, inv.igstPaise, sCur)
                     r.currency(15, inv.totalTaxPaise, sCur)
-                    r.currency(16, inv.grandTotalPaise, sCur)
-                    r.currency(17, inv.amountPaidPaise, sCur)
-                    r.currency(18, inv.tdsDeductedPaise, sCur)
-                    r.currency(19, inv.balanceDuePaise, sCur)
+                    r.currency(16, inv.feeTotalInclTaxPaise, sCur)
+                    r.currency(17, inv.effectiveReimbursementPaise(), sCur)
+                    r.currency(18, inv.grandTotalPaise, sCur)
+                    r.currency(19, inv.amountPaidPaise, sCur)
+                    r.currency(20, inv.tdsDeductedPaise, sCur)
+                    r.currency(21, inv.balanceDuePaise, sCur)
                 }
             }
             val endRow = sheet.nextRowIndex - 1
@@ -608,9 +624,11 @@ object RevenueExcelExporter {
                 r.formulaCurrency(14, "SUM(N$startRow:N$endRow)", dataset.igstPaise, STYLE_TOTAL_CURRENCY)
                 r.formulaCurrency(15, "SUM(O$startRow:O$endRow)", dataset.totalTaxPaise, STYLE_TOTAL_CURRENCY)
                 r.formulaCurrency(16, "SUM(P$startRow:P$endRow)", dataset.totalRevenuePaise, STYLE_TOTAL_CURRENCY)
-                r.formulaCurrency(17, "SUM(Q$startRow:Q$endRow)", dataset.totalCollectedPaise, STYLE_TOTAL_CURRENCY)
-                r.formulaCurrency(18, "SUM(R$startRow:R$endRow)", dataset.totalTdsPaise, STYLE_TOTAL_CURRENCY)
-                r.formulaCurrency(19, "SUM(S$startRow:S$endRow)", dataset.totalOutstandingPaise, STYLE_TOTAL_CURRENCY)
+                r.formulaCurrency(17, "SUM(Q$startRow:Q$endRow)", dataset.totalReimbursementPaise, STYLE_TOTAL_CURRENCY)
+                r.formulaCurrency(18, "SUM(R$startRow:R$endRow)", dataset.totalGrandReceivablePaise, STYLE_TOTAL_CURRENCY)
+                r.formulaCurrency(19, "SUM(S$startRow:S$endRow)", dataset.totalCollectedPaise, STYLE_TOTAL_CURRENCY)
+                r.formulaCurrency(20, "SUM(T$startRow:T$endRow)", dataset.totalTdsPaise, STYLE_TOTAL_CURRENCY)
+                r.formulaCurrency(21, "SUM(U$startRow:U$endRow)", dataset.totalOutstandingPaise, STYLE_TOTAL_CURRENCY)
             }
         }
 

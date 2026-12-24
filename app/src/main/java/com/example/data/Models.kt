@@ -237,6 +237,22 @@ data class InvoiceLineItem(
 
 @Keep
 @IgnoreExtraProperties
+data class ReimbursementItem(
+    val description: String = "",
+    val category: String = "Statutory / Govt Fee",
+    val referenceNo: String = "",
+    val amountPaise: Long = 0L
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "description" to description.trim().take(200),
+        "category" to category.trim().take(60),
+        "referenceNo" to referenceNo.trim().take(80),
+        "amountPaise" to amountPaise.coerceAtLeast(0L)
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
 data class Invoice(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -256,6 +272,8 @@ data class Invoice(
     val taxMode: String = TaxMode.NON_GST.name,
     val items: List<InvoiceLineItem> = emptyList(),
     val discountPaise: Long = 0L,
+    val reimbursements: List<ReimbursementItem> = emptyList(),
+    val reimbursementPaise: Long = 0L,
     val subtotalPaise: Long = 0L,
     val cgstPaise: Long = 0L,
     val sgstPaise: Long = 0L,
@@ -282,6 +300,16 @@ data class Invoice(
         if (discountPaise > 0L) discountPaise else items.sumOf { it.discountPaise.coerceAtLeast(0L) }
 
     fun grossSubtotalPaise(): Long = subtotalPaise + effectiveDiscountPaise()
+
+    fun effectiveReimbursementPaise(): Long =
+        if (reimbursementPaise > 0L) reimbursementPaise else reimbursements.sumOf { it.amountPaise.coerceAtLeast(0L) }
+
+    val hasReimbursements: Boolean
+        get() = effectiveReimbursementPaise() > 0L || reimbursements.isNotEmpty()
+
+    /** Professional fee total (incl. GST, strictly excluding pure-agent reimbursements). */
+    val feeTotalInclTaxPaise: Long
+        get() = (subtotalPaise + totalTaxPaise).coerceAtLeast(0L)
 
     val settledPaise: Long get() = amountPaidPaise + tdsDeductedPaise
     val balanceDuePaise: Long get() = (grandTotalPaise - settledPaise).coerceAtLeast(0L)
@@ -605,8 +633,24 @@ object CaServiceCatalog {
         CaServicePreset("Management Consulting & Business Advisory", "998311", 15000, 18, "Management"),
         CaServicePreset("Financial Modeling & MIS Reporting", "998311", 18000, 18, "Management"),
         CaServicePreset("MSME / Udyam / Business Registration", "998311", 3000, 18, "Registration"),
-        CaServicePreset("Project Report & CMA Data Preparation", "998224", 15000, 18, "Advisory"),
-        CaServicePreset("Out-of-Pocket Government / Statutory Fees", "998222", 2000, 0, "Reimbursement")
+        CaServicePreset("Project Report & CMA Data Preparation", "998224", 15000, 18, "Advisory")
+    )
+}
+
+data class ReimbursementPreset(
+    val title: String,
+    val category: String,
+    val refHint: String
+)
+
+object ReimbursementCatalog {
+    val presets: List<ReimbursementPreset> = listOf(
+        ReimbursementPreset("Income Tax Challan Paid", "Income Tax Challan", "CIN / BSR / Challan No."),
+        ReimbursementPreset("GST Challan Paid", "GST Challan", "CPIN / CIN"),
+        ReimbursementPreset("ROC / MCA Filing Fee", "ROC / MCA Fee", "SRN"),
+        ReimbursementPreset("Late Fee / Penalty Paid", "Late Fee / Penalty", "Challan / Ref No."),
+        ReimbursementPreset("Stamp Duty / Govt. Fee", "Stamp Duty / Govt Fee", "Receipt / GRN No."),
+        ReimbursementPreset("Other Third-Party Reimbursement", "Other Reimbursement", "Voucher / Ref No.")
     )
 }
 

@@ -536,6 +536,9 @@ class BillingRepository(
             require(invoice.items.isNotEmpty() && invoice.items.size <= 25) {
                 "Invoice must have between 1 and 25 service line items"
             }
+            require(invoice.reimbursements.size <= 20) {
+                "Maximum 20 reimbursement items allowed per invoice"
+            }
             val safeStatus = if (invoice.parsedStatus == InvoiceStatus.DRAFT) {
                 InvoiceStatus.DRAFT.name
             } else {
@@ -544,6 +547,15 @@ class BillingRepository(
 
             val invoiceRef = invoicesCol(workspaceOwnerId).document()
             path = invoiceRef.path
+
+            val safeReimbursements = invoice.reimbursements
+                .filter { it.description.isNotBlank() && it.amountPaise > 0L }
+                .take(20)
+            val safeReimbPaise = if (safeReimbursements.isNotEmpty()) {
+                safeReimbursements.sumOf { it.amountPaise.coerceAtLeast(0L) }
+            } else {
+                invoice.reimbursementPaise.coerceAtLeast(0L)
+            }
 
             val payload = mapOf(
                 "userId" to workspaceOwnerId,
@@ -563,6 +575,8 @@ class BillingRepository(
                 "taxMode" to invoice.parsedTaxMode.name,
                 "items" to invoice.items.map { it.toMap() },
                 "discountPaise" to invoice.discountPaise.coerceAtLeast(0L),
+                "reimbursements" to safeReimbursements.map { it.toMap() },
+                "reimbursementPaise" to safeReimbPaise,
                 "subtotalPaise" to invoice.subtotalPaise.coerceAtLeast(0L),
                 "cgstPaise" to invoice.cgstPaise.coerceAtLeast(0L),
                 "sgstPaise" to invoice.sgstPaise.coerceAtLeast(0L),
@@ -625,12 +639,24 @@ class BillingRepository(
                 "Invoice must have between 1 and 25 service line items"
             }
 
+            require(invoice.reimbursements.size <= 20) {
+                "Maximum 20 reimbursement items allowed per invoice"
+            }
+
             val docRef = invoicesCol(workspaceOwnerId).document(invoice.id)
             path = docRef.path
             val safeStatus = if (invoice.parsedStatus == InvoiceStatus.DRAFT) {
                 InvoiceStatus.DRAFT.name
             } else {
                 InvoiceStatus.ISSUED.name
+            }
+            val safeReimbursements = invoice.reimbursements
+                .filter { it.description.isNotBlank() && it.amountPaise > 0L }
+                .take(20)
+            val safeReimbPaise = if (safeReimbursements.isNotEmpty()) {
+                safeReimbursements.sumOf { it.amountPaise.coerceAtLeast(0L) }
+            } else {
+                invoice.reimbursementPaise.coerceAtLeast(0L)
             }
 
             docRef.update(
@@ -651,6 +677,8 @@ class BillingRepository(
                     "taxMode" to invoice.parsedTaxMode.name,
                     "items" to invoice.items.map { it.toMap() },
                     "discountPaise" to invoice.discountPaise.coerceAtLeast(0L),
+                    "reimbursements" to safeReimbursements.map { it.toMap() },
+                    "reimbursementPaise" to safeReimbPaise,
                     "subtotalPaise" to invoice.subtotalPaise.coerceAtLeast(0L),
                     "cgstPaise" to invoice.cgstPaise.coerceAtLeast(0L),
                     "sgstPaise" to invoice.sgstPaise.coerceAtLeast(0L),
@@ -1449,6 +1477,8 @@ class BillingRepository(
                 "taxMode" to taxMode.name,
                 "items" to computedItems.map { it.toMap() },
                 "discountPaise" to discountPaise,
+                "reimbursements" to emptyList<Map<String, Any>>(),
+                "reimbursementPaise" to 0L,
                 "subtotalPaise" to subtotalPaise,
                 "cgstPaise" to cgstPaise,
                 "sgstPaise" to sgstPaise,
