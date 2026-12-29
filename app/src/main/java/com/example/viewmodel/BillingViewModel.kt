@@ -459,6 +459,57 @@ class BillingViewModel(
         }
     }
 
+    fun undoPayment(
+        invoice: Invoice,
+        payment: PaymentRecord,
+        onSuccess: () -> Unit = {}
+    ) {
+        val ownerId = currentWorkspaceOwner()
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.undoPayment(
+                workspaceOwnerId = ownerId,
+                invoice = invoice,
+                payment = payment
+            )
+            _busy.value = false
+            result.onSuccess { newStatus ->
+                val msg = if (newStatus == InvoiceStatus.ISSUED) {
+                    "Payment undone — ${invoice.invoiceNumber} is back to Issued (Unpaid)"
+                } else {
+                    "Payment undone — ${invoice.invoiceNumber} updated to Partially Paid"
+                }
+                _events.tryEmit(msg)
+                onSuccess()
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Unable to undo payment")
+            }
+        }
+    }
+
+    fun resetInvoiceToUnpaid(
+        invoice: Invoice,
+        payments: List<PaymentRecord>,
+        onSuccess: () -> Unit = {}
+    ) {
+        val ownerId = currentWorkspaceOwner()
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.resetInvoiceToUnpaid(
+                workspaceOwnerId = ownerId,
+                invoice = invoice,
+                payments = payments
+            )
+            _busy.value = false
+            result.onSuccess {
+                _events.tryEmit("All payments undone — ${invoice.invoiceNumber} is marked Unpaid")
+                onSuccess()
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Unable to reset invoice to unpaid")
+            }
+        }
+    }
+
     fun markInitialEmailSent(invoice: Invoice, recipientEmail: String) {
         val ownerId = currentWorkspaceOwner()
         viewModelScope.launch {

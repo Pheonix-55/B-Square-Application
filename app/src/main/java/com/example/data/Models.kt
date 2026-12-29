@@ -355,6 +355,10 @@ data class Invoice(
         get() = (parsedStatus == InvoiceStatus.ISSUED || parsedStatus == InvoiceStatus.PARTIALLY_PAID) &&
             balanceDuePaise > 0L
 
+    val canUndoPayment: Boolean
+        get() = (parsedStatus == InvoiceStatus.PARTIALLY_PAID || parsedStatus == InvoiceStatus.PAID) &&
+            (amountPaidPaise > 0L || tdsDeductedPaise > 0L)
+
     val canCancel: Boolean
         get() = (parsedStatus == InvoiceStatus.DRAFT || parsedStatus == InvoiceStatus.ISSUED) &&
             amountPaidPaise == 0L && tdsDeductedPaise == 0L

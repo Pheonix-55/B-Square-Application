@@ -532,6 +532,50 @@ export async function recordPayment(ownerUid, invoice, form) {
   return payRef.id;
 }
 
+export async function undoPayment(ownerUid, invoice, payment) {
+  if (!invoice?.id || !payment?.id) throw new Error('Missing invoice or payment receipt.');
+  const oldPaid = Number(invoice.amountPaidPaise || 0);
+  const oldTds = Number(invoice.tdsDeductedPaise || 0);
+  const newPaid = Math.max(0, oldPaid - Math.max(0, Math.round(Number(payment.amountReceivedPaise || 0))));
+  const newTds = Math.max(0, oldTds - Math.max(0, Math.round(Number(payment.tdsDeductedPaise || 0))));
+  const newSettled = newPaid + newTds;
+  if (newSettled >= oldPaid + oldTds) {
+    throw new Error('Could not reverse this payment receipt.');
+  }
+  const newStatus = newSettled === 0 ? 'ISSUED' : 'PARTIALLY_PAID';
+  const payRef = doc(db, 'users', ownerUid, 'payments', payment.id);
+  const invRef = doc(db, 'users', ownerUid, 'invoices', invoice.id);
+  const batch = writeBatch(db);
+  batch.delete(payRef);
+  const invUpdate = {
+    amountPaidPaise: newPaid,
+    tdsDeductedPaise: newTds,
+    status: newStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (invoice.status === 'PAID') invUpdate.reminderEnabled = true;
+  batch.update(invRef, invUpdate);
+  await batch.commit();
+  return newStatus;
+}
+
+export async function resetInvoiceToUnpaid(ownerUid, invoice, payments = []) {
+  if (!invoice?.id) throw new Error('Missing invoice ID.');
+  const invRef = doc(db, 'users', ownerUid, 'invoices', invoice.id);
+  const batch = writeBatch(db);
+  (Array.isArray(payments) ? payments : []).forEach((p) => {
+    if (p?.id) batch.delete(doc(db, 'users', ownerUid, 'payments', p.id));
+  });
+  batch.update(invRef, {
+    amountPaidPaise: 0,
+    tdsDeductedPaise: 0,
+    status: 'ISSUED',
+    reminderEnabled: true,
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
 export async function logReminderSent(ownerUid, invoice, clientEmail = '') {
   const today = todayIso();
   const nextCount = Math.min(1000, Number(invoice.reminderCount || 0) + 1);

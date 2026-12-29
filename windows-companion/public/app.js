@@ -73,7 +73,7 @@ const appState = {
   expStatus: 'ALL',
   teamRoleFilter: 'ALL',
   unsubscribe: null,
-  appVersion: { versionName: '1.2.7', versionCode: 11, releasedAt: '', releaseNotes: '' },
+  appVersion: { versionName: '1.2.8', versionCode: 12, releasedAt: '', releaseNotes: '' },
   updateConfig: { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' },
   updateCheck: null,
   checkingUpdate: false,
@@ -1259,7 +1259,7 @@ function renderFirmTab(ctx) {
 
   const field = (lbl, inp, full = false) => el('div', { className: full ? 'field field-full' : 'field' }, el('label', {}, lbl), inp);
 
-  const ver = appState.appVersion || { versionName: '1.2.7', versionCode: 11 };
+  const ver = appState.appVersion || { versionName: '1.2.8', versionCode: 12 };
   const updCfg = appState.updateConfig || { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' };
   const manifestUrlIn = el('input', {
     className: 'field-input mono',
@@ -1430,7 +1430,7 @@ function renderFirmTab(ctx) {
 
 function renderAboutTab(ctx) {
   const cfg = getServerConfig();
-  const ver = appState.appVersion || { versionName: '1.2.7', versionCode: 11, releasedAt: '', releaseNotes: '' };
+  const ver = appState.appVersion || { versionName: '1.2.8', versionCode: 12, releasedAt: '', releaseNotes: '' };
   const updCfg = appState.updateConfig || { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' };
   const manifestUrlIn = el('input', {
     className: 'field-input mono',
@@ -1756,7 +1756,7 @@ function renderApp() {
             ctx.perms.summary
           ),
           el('div', { className: 'mono', style: { fontSize: '10px', opacity: '0.7', marginTop: '4px' } },
-            `v${appState.appVersion?.versionName || '1.2.7'} (Build ${appState.appVersion?.versionCode || 11})`
+            `v${appState.appVersion?.versionName || '1.2.8'} (Build ${appState.appVersion?.versionCode || 12})`
           ),
           el('button', {
             className: 'btn btn-sm',

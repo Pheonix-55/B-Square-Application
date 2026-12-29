@@ -1,6 +1,6 @@
 {
-  "versionName": "1.2.7",
-  "versionCode": 11,
-  "releasedAt": "2026-12-24T10:45:00Z",
-  "releaseNotes": "Added Pure-Agent Reimbursement of Expenses column/section (Income Tax/GST challans, ROC fees, penalties) on Android and Windows invoices, PDFs, and Excel exports — excluded from GST and fee turnover while included in client receivable."
+  "versionName": "1.2.8",
+  "versionCode": 12,
+  "releasedAt": "2026-12-29T12:55:00Z",
+  "releaseNotes": "Added Undo Payment option on both Android and Windows so Admin and Accountant users can safely reverse mistakenly recorded payments, restore invoice balance and status, and resume reminders."
 }

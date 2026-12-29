@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
@@ -127,6 +128,8 @@ fun InvoiceDetailScreen(
         paymentDate: String,
         notes: String
     ) -> Unit,
+    onUndoPayment: (PaymentRecord) -> Unit,
+    onResetInvoiceUnpaid: () -> Unit,
     onSaveQuickUpiId: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -139,6 +142,8 @@ fun InvoiceDetailScreen(
     var showUpiQrDialog by remember { mutableStateOf(false) }
     var showCancelConfirm by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var paymentToUndo by remember { mutableStateOf<PaymentRecord?>(null) }
+    var showResetUnpaidConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -254,6 +259,29 @@ fun InvoiceDetailScreen(
                                     Icon(Icons.Outlined.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Record Receipt")
+                                }
+                            }
+                            invoice.parsedStatus == InvoiceStatus.PAID && invoice.canUndoPayment && currentRole.canRecordPayments -> {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (payments.size == 1) {
+                                            paymentToUndo = payments.first()
+                                        } else {
+                                            showResetUnpaidConfirm = true
+                                        }
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .height(48.dp)
+                                        .testTag("detail_undo_payment_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Undo Payment", maxLines = 1)
                                 }
                             }
                         }
@@ -922,11 +950,30 @@ fun InvoiceDetailScreen(
 
             if (payments.isEmpty()) {
                 item(key = "no_payments") {
-                    Text(
-                        text = "No receipts recorded against this invoice yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "No receipts recorded against this invoice yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (invoice.canUndoPayment && currentRole.canRecordPayments) {
+                            OutlinedButton(
+                                onClick = { showResetUnpaidConfirm = true },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("detail_reset_unpaid_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Undo Payment & Mark Unpaid")
+                            }
+                        }
+                    }
                 }
             } else {
                 items(payments, key = { it.id }) { payment ->
@@ -1022,6 +1069,25 @@ fun InvoiceDetailScreen(
                                     Icon(Icons.Outlined.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(5.dp))
                                     Text("WhatsApp", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                            }
+                            if (currentRole.canRecordPayments && invoice.canUndoPayment) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                OutlinedButton(
+                                    onClick = { paymentToUndo = payment },
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("payment_undo_${payment.id}")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Undo This Payment", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
                             }
                         }
@@ -1145,6 +1211,72 @@ fun InvoiceDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("Keep") }
+            }
+        )
+    }
+
+    val targetUndoPayment = paymentToUndo
+    if (targetUndoPayment != null) {
+        val restoredPaid = (invoice.amountPaidPaise - targetUndoPayment.amountReceivedPaise).coerceAtLeast(0L)
+        val restoredTds = (invoice.tdsDeductedPaise - targetUndoPayment.tdsDeductedPaise).coerceAtLeast(0L)
+        val restoredSettled = restoredPaid + restoredTds
+        val restoredBalance = (invoice.grandTotalPaise - restoredSettled).coerceAtLeast(0L)
+        val nextStatusLabel = if (restoredSettled == 0L) "Issued (Unpaid)" else "Partially Paid"
+        AlertDialog(
+            onDismissRequest = { paymentToUndo = null },
+            title = { Text("Undo payment of ${CurrencyFormatter.formatInr(targetUndoPayment.totalSettledPaise)}?") },
+            text = {
+                Text(
+                    "This removes the ${targetUndoPayment.parsedMode.label} receipt dated ${DateUtils.formatDisplay(targetUndoPayment.paymentDate)} " +
+                        "and restores ${invoice.invoiceNumber} to $nextStatusLabel with balance due ${CurrencyFormatter.formatInr(restoredBalance)}."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        paymentToUndo = null
+                        onUndoPayment(targetUndoPayment)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_undo_payment_button")
+                ) {
+                    Text("Undo Payment")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { paymentToUndo = null }) { Text("Keep Receipt") }
+            }
+        )
+    }
+
+    if (showResetUnpaidConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetUnpaidConfirm = false },
+            title = { Text("Mark ${invoice.invoiceNumber} as Unpaid?") },
+            text = {
+                val receiptNote = if (payments.isNotEmpty()) {
+                    "This will remove all ${payments.size} recorded payment receipt(s) and "
+                } else {
+                    "This will "
+                }
+                Text(
+                    "${receiptNote}restore the full balance due of ${CurrencyFormatter.formatInr(invoice.grandTotalPaise)} (status: Issued)."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetUnpaidConfirm = false
+                        onResetInvoiceUnpaid()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_reset_unpaid_button")
+                ) {
+                    Text("Undo & Mark Unpaid")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetUnpaidConfirm = false }) { Text("Keep Paid") }
             }
         )
     }

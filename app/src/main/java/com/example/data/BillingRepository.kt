@@ -836,6 +836,93 @@ class BillingRepository(
         }
     }
 
+    suspend fun undoPayment(
+        workspaceOwnerId: String,
+        invoice: Invoice,
+        payment: PaymentRecord
+    ): Result<InvoiceStatus> {
+        var path = "users/$workspaceOwnerId/payments/${payment.id}"
+        return try {
+            requireUserId()
+            require(invoice.id.isNotBlank()) { "Invoice ID is required" }
+            require(payment.id.isNotBlank()) { "Payment receipt ID is required" }
+            require(invoice.canUndoPayment) { "No recorded payment available to undo on this invoice" }
+
+            val oldTotalSettled = invoice.amountPaidPaise + invoice.tdsDeductedPaise
+            val newAmountPaid = (invoice.amountPaidPaise - payment.amountReceivedPaise.coerceAtLeast(0L)).coerceAtLeast(0L)
+            val newTdsDeducted = (invoice.tdsDeductedPaise - payment.tdsDeductedPaise.coerceAtLeast(0L)).coerceAtLeast(0L)
+            val newTotalSettled = newAmountPaid + newTdsDeducted
+            require(newTotalSettled < oldTotalSettled) { "Nothing changed when reversing this payment receipt" }
+
+            val newStatus = if (newTotalSettled == 0L) {
+                InvoiceStatus.ISSUED
+            } else {
+                InvoiceStatus.PARTIALLY_PAID
+            }
+
+            val paymentRef = paymentsCol(workspaceOwnerId).document(payment.id)
+            val invoiceRef = invoicesCol(workspaceOwnerId).document(invoice.id)
+            path = paymentRef.path
+
+            val invoiceUpdate = mutableMapOf<String, Any>(
+                "amountPaidPaise" to newAmountPaid,
+                "tdsDeductedPaise" to newTdsDeducted,
+                "status" to newStatus.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (invoice.parsedStatus == InvoiceStatus.PAID) {
+                invoiceUpdate["reminderEnabled"] = true
+            }
+
+            val batch = db.batch()
+            batch.delete(paymentRef)
+            batch.update(invoiceRef, invoiceUpdate)
+            batch.commit().await()
+            Result.success(newStatus)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetInvoiceToUnpaid(
+        workspaceOwnerId: String,
+        invoice: Invoice,
+        payments: List<PaymentRecord>
+    ): Result<Unit> {
+        var path = "users/$workspaceOwnerId/invoices/${invoice.id}"
+        return try {
+            requireUserId()
+            require(invoice.id.isNotBlank()) { "Invoice ID is required" }
+            require(invoice.canUndoPayment) { "Invoice is already unpaid or cancelled" }
+
+            val invoiceRef = invoicesCol(workspaceOwnerId).document(invoice.id)
+            val batch = db.batch()
+            payments.filter { it.id.isNotBlank() }.forEach { pay ->
+                batch.delete(paymentsCol(workspaceOwnerId).document(pay.id))
+            }
+            batch.update(
+                invoiceRef,
+                mapOf(
+                    "amountPaidPaise" to 0L,
+                    "tdsDeductedPaise" to 0L,
+                    "status" to InvoiceStatus.ISSUED.name,
+                    "reminderEnabled" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- Email Dispatch & Payment Reminder Tracking ---
 
     suspend fun recordInitialEmailSent(

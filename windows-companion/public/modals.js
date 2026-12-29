@@ -40,12 +40,14 @@ import {
   issueDraftInvoice,
   logReminderSent,
   recordPayment,
+  resetInvoiceToUnpaid,
   reviewExpense,
   saveClient,
   saveExpense,
   saveInvoice,
   saveRetainer,
   saveTeamMember,
+  undoPayment,
 } from './firebase-sync.js';
 import {
   printClientLedgerDocument,
@@ -746,6 +748,33 @@ export function openInvoiceDetailModal(ctx, invoice) {
                 ctx.toast(`Invoice ${invoice.invoiceNumber} issued.`);
               },
             }, 'Issue Draft Now')
+          : null,
+        ctx.perms.canRecordPayments && (invoice.status === 'PAID' || invoice.status === 'PARTIALLY_PAID') && settled > 0
+          ? el('button', {
+              className: 'btn btn-danger btn-sm',
+              onClick: async () => {
+                try {
+                  if (payments.length === 1) {
+                    const p = payments[0];
+                    const amtTxt = formatInr(Number(p.amountReceivedPaise || 0) + Number(p.tdsDeductedPaise || 0));
+                    if (!window.confirm(`Undo payment of ${amtTxt} on ${invoice.invoiceNumber}? This deletes the receipt and restores the invoice balance.`)) return;
+                    const nextSt = await undoPayment(ctx.ownerUid, invoice, p);
+                    closeModal();
+                    ctx.toast(`Payment undone — ${invoice.invoiceNumber} is now ${nextSt.replace('_', ' ')}.`);
+                  } else {
+                    const promptTxt = payments.length > 1
+                      ? `Undo all ${payments.length} recorded payment(s) on ${invoice.invoiceNumber} and mark it Unpaid (Issued)?`
+                      : `Mark ${invoice.invoiceNumber} as Unpaid (Issued) and restore full balance ${formatInr(invoice.grandTotalPaise)}?`;
+                    if (!window.confirm(promptTxt)) return;
+                    await resetInvoiceToUnpaid(ctx.ownerUid, invoice, payments);
+                    closeModal();
+                    ctx.toast(`All payments undone — ${invoice.invoiceNumber} is back to Issued (Unpaid).`);
+                  }
+                } catch (err) {
+                  ctx.toast(err.message || 'Could not undo payment.');
+                }
+              },
+            }, payments.length > 1 ? 'Undo All Payments' : 'Undo Payment')
           : null
       )
     ),
@@ -843,7 +872,7 @@ export function openInvoiceDetailModal(ctx, invoice) {
                   el('th', {}, 'Mode & Ref'),
                   el('th', { className: 'num-col' }, 'Received'),
                   el('th', { className: 'num-col' }, 'TDS'),
-                  el('th', {}, 'Receipt')
+                  el('th', {}, 'Actions')
                 )
               ),
               el('tbody', {},
@@ -854,10 +883,28 @@ export function openInvoiceDetailModal(ctx, invoice) {
                     el('td', { className: 'num-col mono', style: { color: '#146c43', fontWeight: '600' } }, formatInr(p.amountReceivedPaise)),
                     el('td', { className: 'num-col mono' }, formatInr(p.tdsDeductedPaise || 0)),
                     el('td', {},
-                      el('button', {
-                        className: 'btn btn-sm',
-                        onClick: () => printPaymentReceiptDocument(ctx.state.firmProfile, invoice, p),
-                      }, 'Print Receipt PDF')
+                      el('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                        el('button', {
+                          className: 'btn btn-sm',
+                          onClick: () => printPaymentReceiptDocument(ctx.state.firmProfile, invoice, p),
+                        }, 'Print Receipt PDF'),
+                        ctx.perms.canRecordPayments && invoice.status !== 'CANCELLED'
+                          ? el('button', {
+                              className: 'btn btn-danger btn-sm',
+                              onClick: async () => {
+                                const amtTxt = formatInr(Number(p.amountReceivedPaise || 0) + Number(p.tdsDeductedPaise || 0));
+                                if (!window.confirm(`Undo payment receipt of ${amtTxt} (${formatDisplayDate(p.paymentDate)})? This restores the balance due on ${invoice.invoiceNumber}.`)) return;
+                                try {
+                                  const nextSt = await undoPayment(ctx.ownerUid, invoice, p);
+                                  closeModal();
+                                  ctx.toast(`Payment undone — ${invoice.invoiceNumber} is now ${nextSt.replace('_', ' ')}.`);
+                                } catch (err) {
+                                  ctx.toast(err.message || 'Could not undo payment.');
+                                }
+                              },
+                            }, 'Undo')
+                          : null
+                      )
                     )
                   )
                 )

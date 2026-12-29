@@ -398,8 +398,8 @@ service cloud.firestore {
                        isValidInvoice(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       // Terminal state lock: CANCELLED and PAID invoices are immutable
-                       !(existing().status in ['CANCELLED', 'PAID']) && (
+                       // Terminal state lock: CANCELLED invoices are immutable
+                       existing().status != 'CANCELLED' && (
                          // Action 1: Edit draft or unpaid issued invoice
                          (existing().status in ['DRAFT', 'ISSUED'] &&
                           existing().amountPaidPaise == 0 &&
@@ -443,7 +443,24 @@ service cloud.firestore {
                             'clientEmail', 'reminderEnabled', 'reminderIntervalDays',
                             'initialEmailSentDate', 'lastReminderSentDate', 'reminderCount', 'updatedAt'
                           ]) &&
-                          canManageBilling(userId))
+                          canManageBilling(userId)) ||
+                         // Action 6: Undo / reverse a mistakenly recorded payment (Admin & Accountant only)
+                         (existing().status in ['PARTIALLY_PAID', 'PAID'] &&
+                          incoming().status in ['ISSUED', 'PARTIALLY_PAID'] &&
+                          incoming().amountPaidPaise <= existing().amountPaidPaise &&
+                          incoming().tdsDeductedPaise <= existing().tdsDeductedPaise &&
+                          (incoming().amountPaidPaise + incoming().tdsDeductedPaise) <
+                            (existing().amountPaidPaise + existing().tdsDeductedPaise) &&
+                          ((incoming().status == 'ISSUED' &&
+                            incoming().amountPaidPaise == 0 &&
+                            incoming().tdsDeductedPaise == 0) ||
+                           (incoming().status == 'PARTIALLY_PAID' &&
+                            (incoming().amountPaidPaise + incoming().tdsDeductedPaise) > 0 &&
+                            (incoming().amountPaidPaise + incoming().tdsDeductedPaise) < incoming().grandTotalPaise)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'amountPaidPaise', 'tdsDeductedPaise', 'status', 'reminderEnabled', 'updatedAt'
+                          ]) &&
+                          canRecordPayments(userId))
                        );
 
       allow delete: if canRecordPayments(userId) &&
@@ -472,9 +489,9 @@ service cloud.firestore {
                        isValidPaymentRecord(incoming(), userId) &&
                        exists(/databases/$(database)/documents/users/$(userId)/invoices/$(incoming().invoiceId));
 
-      // Payment receipts are immutable accounting ledger entries
+      // Payment receipts cannot be silently altered; only Admin & Accountant may reverse/delete mistaken entries
       allow update: if false;
-      allow delete: if false;
+      allow delete: if canRecordPayments(userId) && isValidId(paymentId);
     }
 
     match /users/{userId}/expenses/{expenseId} {

@@ -583,6 +583,12 @@ private fun AuthenticatedBillingShell(
                                     notes = note
                                 )
                             },
+                            onUndoPayment = { payment ->
+                                viewModel.undoPayment(invoice = invoice, payment = payment)
+                            },
+                            onResetInvoiceUnpaid = {
+                                viewModel.resetInvoiceToUnpaid(invoice = invoice, payments = invoicePayments)
+                            },
                             onSaveQuickUpiId = { newUpiId ->
                                 viewModel.saveFirmProfile(snapshot.firmProfile.copy(upiId = newUpiId.trim()))
                             },
