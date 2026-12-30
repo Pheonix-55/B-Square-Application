@@ -203,7 +203,7 @@ export function renderRemindersTab(ctx, { renderApp, openInvoiceDetailModal }) {
       host: smtp.host || 'smtp.gmail.com',
       port: String(smtp.port || 465),
       secure: smtp.secure !== false,
-      user: smtp.user || '',
+      user: smtp.user || st.firmProfile?.email || '',
       pass: '',
       fromName: smtp.fromName || st.firmProfile?.firmName || 'B Square and Associates',
       ccSelf: smtp.ccSelf !== false,
@@ -214,10 +214,18 @@ export function renderRemindersTab(ctx, { renderApp, openInvoiceDetailModal }) {
   }
   const d = st.smtpDraft;
 
+  const isValidEmail = (val) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(String(val || '').trim());
+
   const saveSmtpSettings = async (ev) => {
     const btn = ev.currentTarget;
+    const cleanUser = d.user.trim();
+    if (!isValidEmail(cleanUser)) {
+      ctx.toast('Please enter a valid Sender Email Address (e.g. bsquareandassociates@gmail.com).');
+      return;
+    }
     try {
       btn.disabled = true;
+      const shouldEnable = Boolean(d.enabled || (!smtp.hasPassword && d.pass.trim()));
       const res = await fetch('/api/reminders/smtp-config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'BSquareDesktop' },
@@ -225,11 +233,11 @@ export function renderRemindersTab(ctx, { renderApp, openInvoiceDetailModal }) {
           host: d.host.trim(),
           port: Number(d.port) || 465,
           secure: Boolean(d.secure),
-          user: d.user.trim(),
+          user: cleanUser,
           pass: d.pass,
           fromName: d.fromName.trim(),
           ccSelf: Boolean(d.ccSelf),
-          enabled: Boolean(d.enabled),
+          enabled: shouldEnable,
           autoSendDaily: Boolean(d.autoSendDaily),
           dailyHour: Number(d.dailyHour) || 10,
         }),
@@ -237,6 +245,8 @@ export function renderRemindersTab(ctx, { renderApp, openInvoiceDetailModal }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not save SMTP settings.');
       st.smtpConfig = data.smtp;
+      d.user = data.smtp.user || cleanUser;
+      d.enabled = Boolean(data.smtp.enabled);
       d.pass = '';
       ctx.toast(data.smtp.configured ? 'Auto-Email SMTP saved and active!' : 'SMTP settings saved locally on this PC.');
       renderApp();
@@ -248,13 +258,26 @@ export function renderRemindersTab(ctx, { renderApp, openInvoiceDetailModal }) {
 
   const sendTestEmail = async (ev) => {
     const btn = ev.currentTarget;
+    const cleanUser = d.user.trim() || smtp.user || '';
+    if (!isValidEmail(cleanUser)) {
+      ctx.toast('Please enter your Sender Email Address (e.g. bsquareandassociates@gmail.com) first.');
+      return;
+    }
     try {
       btn.disabled = true;
       btn.textContent = 'Sending...';
       const res = await fetch('/api/reminders/smtp-test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'BSquareDesktop' },
-        body: JSON.stringify({ to: d.user.trim() || smtp.user }),
+        body: JSON.stringify({
+          to: cleanUser,
+          host: d.host.trim(),
+          port: Number(d.port) || 465,
+          secure: Boolean(d.secure),
+          user: cleanUser,
+          pass: d.pass,
+          fromName: d.fromName.trim(),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (data.logs) st.reminderLogs = data.logs;
@@ -395,7 +418,7 @@ export function renderRemindersTab(ctx, { renderApp, openInvoiceDetailModal }) {
             ),
             el('div', { className: 'field' },
               el('label', {}, 'Sender Email Address'),
-              el('input', { className: 'text-input', type: 'email', value: d.user, placeholder: 'bsquareandassociates@gmail.com', onInput: (ev) => { d.user = ev.target.value; } })
+              el('input', { className: 'text-input', type: 'email', value: d.user, placeholder: 'your-email@gmail.com', onInput: (ev) => { d.user = ev.target.value; } })
             ),
             el('div', { className: 'field' },
               el('label', {}, smtp.hasPassword ? 'App Password (leave blank to keep saved)' : '16-Char App Password'),

@@ -1787,7 +1787,7 @@ function renderApp() {
             ctx.perms.summary
           ),
           el('div', { className: 'mono', style: { fontSize: '10px', opacity: '0.7', marginTop: '4px' } },
-            `v${appState.appVersion?.versionName || '1.2.9'} (Build ${appState.appVersion?.versionCode || 13})`
+            `v${appState.appVersion?.versionName || '1.2.11'} (Build ${appState.appVersion?.versionCode || 15})`
           ),
           el('button', {
             className: 'btn btn-sm',

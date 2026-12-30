@@ -84,8 +84,11 @@ export function saveSmtpConfig(patch = {}) {
   const incomingPass = typeof patch.pass === 'string' ? patch.pass.replace(/\s+/g, '') : '';
   const pass = clearPassword ? '' : (incomingPass ? incomingPass.slice(0, 200) : current.pass);
 
-  if (patch.enabled && (!host || !user)) {
-    throw new Error('SMTP host and sender email address are required.');
+  if ((patch.enabled || pass) && (!user || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(user))) {
+    throw new Error('Please enter a valid Sender Email Address (e.g. bsquareandassociates@gmail.com).');
+  }
+  if (patch.enabled && !host) {
+    throw new Error('SMTP host is required.');
   }
   if (patch.enabled && !pass) {
     throw new Error('Please enter your email App Password (16 characters for Gmail).');

@@ -1,6 +1,6 @@
 {
-  "versionName": "1.2.9",
-  "versionCode": 13,
-  "releasedAt": "2026-12-29T21:10:00Z",
-  "releaseNotes": "Added dedicated WhatsApp & Email Reminders Center on Windows with overdue/upcoming queue, smart tone presets (Polite, Firm, Final Notice), Pause/Resume, Copy Message, and free local SMTP auto-email (Gmail App Password) with daily scheduler and dispatch log."
+  "versionName": "1.2.11",
+  "versionCode": 15,
+  "releasedAt": "2026-12-29T21:28:00Z",
+  "releaseNotes": "Upgraded Windows PowerShell SMTP engine with native implicit TLS on port 465, automatic fallback to STARTTLS port 587, TLS 1.2 enforcement, and full nested error reporting for Gmail App Passwords."
 }

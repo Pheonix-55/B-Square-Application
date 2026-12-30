@@ -640,10 +640,19 @@ function handleTestSmtpEmail(req, res) {
   if (!guardLocalMutation(req, res)) return;
   readJsonBody(req, res, 32 * 1024, async (body) => {
     try {
-      const cfg = readSmtpConfig();
+      const cfg = { ...readSmtpConfig() };
+      if (body?.host) cfg.host = String(body.host).trim();
+      if (body?.port) cfg.port = Number(body.port) || cfg.port;
+      if (body?.secure !== undefined) cfg.secure = Boolean(body.secure);
+      if (body?.user) cfg.user = String(body.user).trim();
+      if (body?.pass) cfg.pass = String(body.pass).replace(/\s+/g, '');
+      if (body?.fromName) cfg.fromName = String(body.fromName).trim();
       const target = String(body?.to || cfg.user || '').trim();
+      if (!cfg.user) {
+        return sendJson(res, 400, { ok: false, error: 'Enter your Sender Email Address (e.g. bsquareandassociates@gmail.com) first.' });
+      }
       if (!target) {
-        return sendJson(res, 400, { ok: false, error: 'Enter your sender email address first.' });
+        return sendJson(res, 400, { ok: false, error: 'Enter a valid recipient email address first.' });
       }
       const subject = 'B Square Desktop — Test Payment Reminder Email';
       const text = [

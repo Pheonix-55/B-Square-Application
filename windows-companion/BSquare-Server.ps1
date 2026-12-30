@@ -303,34 +303,179 @@ function Add-ReminderLog([string]$Channel, [string]$Mode, [string]$InvoiceNumber
     return $next
 }
 
-function Send-DotNetSmtpEmail($cfg, [string]$To, [string]$Cc, [string]$Subject, [string]$Body) {
-    $sendPort = if ([int]$cfg.port -eq 465) { 587 } else { [int]$cfg.port }
-    $smtp = New-Object System.Net.Mail.SmtpClient([string]$cfg.host, $sendPort)
-    $smtp.EnableSsl = $true
-    $smtp.Credentials = New-Object System.Net.NetworkCredential([string]$cfg.user, [string]$cfg.pass)
-    $smtp.Timeout = 15000
-    $mail = New-Object System.Net.Mail.MailMessage
-    $mail.From = New-Object System.Net.Mail.MailAddress([string]$cfg.user, [string]$cfg.fromName, [System.Text.Encoding]::UTF8)
-    foreach ($addr in ($To -split '[,;]+')) {
-        $a = $addr.Trim()
-        if ($a) { $mail.To.Add($a) }
+function Get-DeepExceptionMessage($Exception) {
+    $parts = @()
+    $cur = $Exception
+    $depth = 0
+    while ($null -ne $cur -and $depth -lt 5) {
+        $m = ([string]$cur.Message).Trim()
+        if ($m -and ($parts -notcontains $m)) { $parts += $m }
+        $cur = $cur.InnerException
+        $depth++
     }
+    return ($parts -join " -> ")
+}
+
+function Send-RawImplicitTlsSmtp([string]$HostName, [int]$Port, [string]$FromAddr, [string]$Password, [string]$DisplayName, [string[]]$ToList, [string[]]$CcList, [string]$Subject, [string]$Body) {
+    $tcp = $null
+    $ssl = $null
+    $reader = $null
+    $writer = $null
+    try {
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+        $tcp = New-Object System.Net.Sockets.TcpClient
+        $ar = $tcp.BeginConnect($HostName, $Port, $null, $null)
+        if (-not $ar.AsyncWaitHandle.WaitOne(12000, $false)) { throw "Timed out connecting to $HostName`:$Port." }
+        $tcp.EndConnect($ar)
+        $tcp.ReceiveTimeout = 15000
+        $tcp.SendTimeout = 15000
+        $ssl = New-Object System.Net.Security.SslStream($tcp.GetStream(), $false)
+        $ssl.AuthenticateAsClient($HostName)
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        $reader = New-Object System.IO.StreamReader($ssl, $utf8NoBom)
+        $writer = New-Object System.IO.StreamWriter($ssl, $utf8NoBom)
+        $writer.NewLine = "`r`n"
+        $writer.AutoFlush = $true
+
+        $readReply = {
+            $lines = @()
+            $code = 0
+            while ($true) {
+                $line = $reader.ReadLine()
+                if ($null -eq $line) { throw "SMTP server closed connection unexpectedly." }
+                $lines += $line
+                if ($line -match '^(\d{3})(?: |$)') {
+                    $code = [int]$Matches[1]
+                    if ($line.Length -lt 4 -or $line[3] -eq ' ') { break }
+                }
+            }
+            return @{ code = $code; raw = ($lines -join " | ") }
+        }
+
+        $cmd = {
+            param([string]$Text, [int[]]$Expected)
+            $writer.WriteLine($Text)
+            $r = & $readReply
+            if ($Expected -notcontains $r.code) {
+                throw "SMTP error ($($r.code)): $($r.raw)"
+            }
+            return $r
+        }
+
+        $greet = & $readReply
+        if ($greet.code -ne 220) { throw "SMTP greeting failed ($($greet.code)): $($greet.raw)" }
+        [void](& $cmd "EHLO bsquare.local" @(250))
+        [void](& $cmd "AUTH LOGIN" @(334))
+        [void](& $cmd ([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($FromAddr))) @(334))
+        [void](& $cmd ([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($Password))) @(235))
+        [void](& $cmd "MAIL FROM:<$FromAddr>" @(250))
+        foreach ($rcpt in ($ToList + $CcList)) {
+            [void](& $cmd "RCPT TO:<$rcpt>" @(250, 251))
+        }
+        [void](& $cmd "DATA" @(354))
+
+        $subjEnc = "=?UTF-8?B?" + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($Subject -replace '[\r\n]+', ' '))) + "?="
+        $fromEnc = "=?UTF-8?B?" + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($DisplayName -replace '[\r\n]+', ' '))) + "?="
+        $bodyNorm = ($Body -replace "`r?`n", "`r`n")
+        $bodyB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($bodyNorm), [System.Base64FormattingOptions]::InsertLineBreaks)
+        $headers = @(
+            "From: $fromEnc <$FromAddr>",
+            "To: $($ToList -join ', ')"
+        )
+        if ($CcList.Count -gt 0) { $headers += "Cc: $($CcList -join ', ')" }
+        $headers += @(
+            "Reply-To: $FromAddr",
+            "Subject: $subjEnc",
+            "Date: $([DateTime]::UtcNow.ToString('r'))",
+            "MIME-Version: 1.0",
+            "Content-Type: text/plain; charset=`"UTF-8`"",
+            "Content-Transfer-Encoding: base64",
+            "",
+            $bodyB64,
+            "."
+        )
+        $writer.WriteLine(($headers -join "`r`n"))
+        $done = & $readReply
+        if ($done.code -ne 250) { throw "Message rejected ($($done.code)): $($done.raw)" }
+        try { [void](& $cmd "QUIT" @(221, 250)) } catch {}
+    } finally {
+        if ($writer) { try { $writer.Dispose() } catch {} }
+        if ($reader) { try { $reader.Dispose() } catch {} }
+        if ($ssl) { try { $ssl.Dispose() } catch {} }
+        if ($tcp) { try { $tcp.Close() } catch {} }
+    }
+}
+
+function Send-DotNetSmtpEmail($cfg, [string]$To, [string]$Cc, [string]$Subject, [string]$Body) {
+    $fromAddr = ([string]$cfg.user).Trim()
+    $toRaw = ([string]$To).Trim()
+    $hostName = ([string]$cfg.host).Trim()
+    $pw = ([string]$cfg.pass).Trim()
+    if (-not $hostName) { throw "Please enter your SMTP Host (e.g. smtp.gmail.com)." }
+    if (-not $fromAddr -or $fromAddr -notmatch '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$') {
+        throw "Please enter a valid Sender Email Address (e.g. bsquareandassociates@gmail.com) and click Save SMTP Settings."
+    }
+    if (-not $pw) { throw "Please enter your 16-character Google App Password and click Save SMTP Settings." }
+    if (-not $toRaw) { throw "Recipient email address is empty. Enter a valid email address and try again." }
+
+    $displayName = if ($cfg.fromName) { ([string]$cfg.fromName).Trim() } else { "B Square and Associates" }
+    $toList = @()
+    foreach ($addr in ($toRaw -split '[,;]+')) {
+        $a = $addr.Trim()
+        if ($a -and $a -match '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$') { $toList += $a }
+    }
+    if ($toList.Count -eq 0) { throw "Recipient email address '$toRaw' is not valid." }
+
+    $ccList = @()
     if ($Cc) {
         foreach ($addr in ($Cc -split '[,;]+')) {
             $a = $addr.Trim()
-            if ($a -and $a -ne $To) { $mail.CC.Add($a) }
+            if ($a -and ($toList -notcontains $a) -and ($ccList -notcontains $a) -and $a -match '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$') { $ccList += $a }
         }
     }
-    if ($cfg.ccSelf -and $cfg.user -and $cfg.user -ne $To) {
-        try { $mail.CC.Add([string]$cfg.user) } catch {}
+    if ($cfg.ccSelf -and $fromAddr -and ($toList -notcontains $fromAddr) -and ($ccList -notcontains $fromAddr)) {
+        $ccList += $fromAddr
     }
+
+    $wantImplicit465 = ([int]$cfg.port -eq 465 -and [bool]$cfg.secure)
+    if ($wantImplicit465) {
+        try {
+            Send-RawImplicitTlsSmtp $hostName 465 $fromAddr $pw $displayName $toList $ccList $Subject $Body
+            return
+        } catch {
+            $rawMsg = Get-DeepExceptionMessage $_.Exception
+            if ($hostName -match 'gmail' -and $rawMsg -match '5\.7\.0|5\.7\.8|535|Username and Password|BadCredentials') {
+                throw "Gmail rejected login for '$fromAddr'. Double-check email spelling, turn ON 2-Step Verification, and use a 16-character Google App Password."
+            }
+            # Fall through to STARTTLS port 587 if port 465 was blocked by network/antivirus
+        }
+    }
+
+    $sendPort = if ([int]$cfg.port -eq 465) { 587 } else { [int]$cfg.port }
+    $smtp = New-Object System.Net.Mail.SmtpClient($hostName, $sendPort)
+    $smtp.EnableSsl = $true
+    $smtp.DeliveryMethod = [System.Net.Mail.SmtpDeliveryMethod]::Network
+    $smtp.UseDefaultCredentials = $false
+    $smtp.Credentials = New-Object System.Net.NetworkCredential($fromAddr, $pw)
+    $smtp.Timeout = 15000
+    $mail = New-Object System.Net.Mail.MailMessage
+    $mail.From = New-Object System.Net.Mail.MailAddress($fromAddr, $displayName, [System.Text.Encoding]::UTF8)
+    foreach ($a in $toList) { $mail.To.Add($a) }
+    foreach ($a in $ccList) { try { $mail.CC.Add($a) } catch {} }
     $mail.Subject = $Subject
     $mail.SubjectEncoding = [System.Text.Encoding]::UTF8
     $mail.Body = $Body
     $mail.BodyEncoding = [System.Text.Encoding]::UTF8
     $mail.IsBodyHtml = $false
     try {
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
         $smtp.Send($mail)
+    } catch {
+        $msg = Get-DeepExceptionMessage $_.Exception
+        if ($hostName -match 'gmail' -and $msg -match '5\.7\.0|5\.7\.8|Authentication|535|Username and Password|secure') {
+            throw "Gmail rejected login for '$fromAddr'. Double-check email spelling, turn ON 2-Step Verification, and use a 16-character Google App Password."
+        }
+        throw "Could not send email via $hostName (tried ports 465 & $sendPort): $msg"
     } finally {
         $mail.Dispose()
         $smtp.Dispose()
@@ -615,8 +760,11 @@ try {
                     lastAutoRunDate = if ($parsed.lastAutoRunDate) { [string]$parsed.lastAutoRunDate } else { [string]$cur.lastAutoRunDate }
                     updatedAt       = (Get-Date).ToUniversalTime().ToString("o")
                 }
-                if ($next.enabled -and (-not $next.host -or -not $next.user -or -not $next.pass)) {
-                    Send-Json $Res 400 @{ ok = $false; error = "SMTP host, sender email, and App Password are required." }; continue
+                if (($next.enabled -or $next.pass) -and (-not $next.user -or $next.user -notmatch '^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$')) {
+                    Send-Json $Res 400 @{ ok = $false; error = "Please enter a valid Sender Email Address (e.g. bsquareandassociates@gmail.com)." }; continue
+                }
+                if ($next.enabled -and (-not $next.host -or -not $next.pass)) {
+                    Send-Json $Res 400 @{ ok = $false; error = "SMTP host, sender email, and 16-character App Password are required." }; continue
                 }
                 ($next | ConvertTo-Json -Depth 6) | Set-Content -Path $SmtpConfigFile -Encoding UTF8
                 Send-Json $Res 200 @{ ok = $true; smtp = (Get-PublicSmtpConfig $next) }
@@ -630,8 +778,18 @@ try {
                 $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
                 $raw = $reader.ReadToEnd(); $reader.Close()
                 $parsed = if ($raw) { $raw | ConvertFrom-Json } else { $null }
-                $target = if ($parsed -and $parsed.to) { ([string]$parsed.to).Trim() } else { [string]$cfg.user }
+                if ($parsed) {
+                    if ($parsed.host) { $cfg.host = ([string]$parsed.host).Trim() }
+                    if ($parsed.port) { $cfg.port = [int]$parsed.port }
+                    if ($null -ne $parsed.secure) { $cfg.secure = [bool]$parsed.secure }
+                    if ($parsed.user) { $cfg.user = ([string]$parsed.user).Trim() }
+                    if ($parsed.pass) { $cfg.pass = ([string]$parsed.pass).Replace(" ", "") }
+                    if ($parsed.fromName) { $cfg.fromName = ([string]$parsed.fromName).Trim() }
+                }
+                $target = if ($parsed -and $parsed.to) { ([string]$parsed.to).Trim() } else { ([string]$cfg.user).Trim() }
                 try {
+                    if (-not $cfg.user) { throw "Please enter your Sender Email Address (e.g. bsquareandassociates@gmail.com) and click Save SMTP Settings." }
+                    if (-not $target) { throw "Please enter a valid recipient email address for the test email." }
                     Send-DotNetSmtpEmail $cfg $target "" "B Square Desktop - Test Payment Reminder Email" "Your SMTP configuration is working and ready to send automatic payment reminders."
                     $logs = Add-ReminderLog "EMAIL" "TEST" "TEST" "Self Test" $target "AUTO" "SENT" ""
                     Send-Json $Res 200 @{ ok = $true; message = "Test email sent successfully to $target!"; logs = $logs }

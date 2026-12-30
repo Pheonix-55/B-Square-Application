@@ -1,12 +1,12 @@
 {
   "app": "B Square and Associates",
   "channel": "stable",
-  "versionName": "1.2.9",
-  "versionCode": 13,
-  "releasedAt": "2026-12-29T21:10:00Z",
-  "releaseNotes": "Added dedicated WhatsApp & Email Reminders Center on Windows with overdue/upcoming queue, smart tone presets (Polite, Firm, Final Notice), Pause/Resume, Copy Message, and free local SMTP auto-email (Gmail App Password) with daily scheduler and dispatch log.",
+  "versionName": "1.2.11",
+  "versionCode": 15,
+  "releasedAt": "2026-12-29T21:28:00Z",
+  "releaseNotes": "Upgraded Windows PowerShell SMTP engine with native implicit TLS on port 465, automatic fallback to STARTTLS port 587, TLS 1.2 enforcement, and full nested error reporting for Gmail App Passwords.",
   "packageFile": "BSquare-Windows-App.zip",
   "downloadUrl": "BSquare-Windows-App.zip",
-  "sizeBytes": 191022,
-  "sha256": "49e245074920d2ccedbb13d0ff56748d8edfcb109f301c79415e00e1f73da08c"
+  "sizeBytes": 193519,
+  "sha256": "36186ea68e407d6cdc4a5eed9d41c18b2bec80e0e514bd3df7cd0ede07956482"
 }
