@@ -46,7 +46,7 @@ with zipfile.ZipFile(out_zip, 'w', zipfile.ZIP_DEFLATED) as zf:
     for cur, dirs, files in os.walk(comp):
         dirs[:] = sorted(d for d in dirs if d not in ('backups', 'node_modules', '.git', 'updates-staging'))
         for fn in sorted(files):
-            if fn in ('.env', 'update-config.json'):
+            if fn in ('.env', 'update-config.json', 'smtp-config.json', 'reminder-log.json'):
                 continue
             full = os.path.join(cur, fn)
             rel = os.path.relpath(full, comp)

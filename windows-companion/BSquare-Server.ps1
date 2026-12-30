@@ -12,6 +12,8 @@ $BackupsDir = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir "backups"))
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $ScriptDir ".."))
 $VersionFile = Join-Path $ScriptDir "version.json"
 $UpdateConfigFile = Join-Path $ScriptDir "update-config.json"
+$SmtpConfigFile = Join-Path $ScriptDir "smtp-config.json"
+$ReminderLogFile = Join-Path $ScriptDir "reminder-log.json"
 $UpdaterScript = Join-Path $ScriptDir "Update-BSquare-Windows.ps1"
 $StartedAt = (Get-Date).ToUniversalTime().ToString("o")
 
@@ -215,6 +217,126 @@ function Normalize-UpdateSource([string]$Raw) {
     return $v
 }
 
+function Get-SmtpConfigRaw {
+    $defaults = @{
+        enabled         = $false
+        autoSendDaily   = $false
+        dailyHour       = 10
+        host            = "smtp.gmail.com"
+        port            = 465
+        secure          = $true
+        user            = ""
+        pass            = ""
+        fromName        = "B Square and Associates"
+        ccSelf          = $true
+        lastAutoRunDate = ""
+        updatedAt       = ""
+    }
+    if (Test-Path $SmtpConfigFile) {
+        try {
+            $c = Get-Content -Path $SmtpConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            return @{
+                enabled         = [bool]$c.enabled
+                autoSendDaily   = [bool]$c.autoSendDaily
+                dailyHour       = [int]($c.dailyHour)
+                host            = if ($c.host) { [string]$c.host } else { "smtp.gmail.com" }
+                port            = if ($c.port) { [int]$c.port } else { 465 }
+                secure          = [bool]($c.secure -ne $false)
+                user            = [string]$c.user
+                pass            = [string]$c.pass
+                fromName        = if ($c.fromName) { [string]$c.fromName } else { "B Square and Associates" }
+                ccSelf          = [bool]($c.ccSelf -ne $false)
+                lastAutoRunDate = [string]$c.lastAutoRunDate
+                updatedAt       = [string]$c.updatedAt
+            }
+        } catch {}
+    }
+    return $defaults
+}
+
+function Get-PublicSmtpConfig($cfg) {
+    $hasPw = [bool]($cfg.pass -and $cfg.pass.Length -gt 0)
+    return @{
+        enabled         = [bool]$cfg.enabled
+        autoSendDaily   = [bool]$cfg.autoSendDaily
+        dailyHour       = [int]$cfg.dailyHour
+        host            = [string]$cfg.host
+        port            = [int]$cfg.port
+        secure          = [bool]$cfg.secure
+        user            = [string]$cfg.user
+        fromName        = [string]$cfg.fromName
+        ccSelf          = [bool]$cfg.ccSelf
+        lastAutoRunDate = [string]$cfg.lastAutoRunDate
+        updatedAt       = [string]$cfg.updatedAt
+        hasPassword     = $hasPw
+        configured      = [bool]($cfg.enabled -and $cfg.host -and $cfg.user -and $hasPw)
+    }
+}
+
+function Get-ReminderLogs {
+    if (Test-Path $ReminderLogFile) {
+        try {
+            $arr = Get-Content -Path $ReminderLogFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($arr) { return @($arr) }
+        } catch {}
+    }
+    return @()
+}
+
+function Add-ReminderLog([string]$Channel, [string]$Mode, [string]$InvoiceNumber, [string]$ClientName, [string]$Recipient, [string]$Tone, [string]$Status, [string]$ErrorText = "") {
+    $logs = @(Get-ReminderLogs)
+    $entry = @{
+        id            = "$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+        timestamp     = (Get-Date).ToUniversalTime().ToString("o")
+        channel       = $Channel
+        mode          = $Mode
+        invoiceNumber = $InvoiceNumber
+        clientName    = $ClientName
+        recipient     = $Recipient
+        tone          = $Tone
+        status        = $Status
+        error         = $ErrorText
+    }
+    $next = @($entry) + $logs
+    if ($next.Count -gt 150) { $next = $next[0..149] }
+    try { ($next | ConvertTo-Json -Depth 6) | Set-Content -Path $ReminderLogFile -Encoding UTF8 } catch {}
+    return $next
+}
+
+function Send-DotNetSmtpEmail($cfg, [string]$To, [string]$Cc, [string]$Subject, [string]$Body) {
+    $sendPort = if ([int]$cfg.port -eq 465) { 587 } else { [int]$cfg.port }
+    $smtp = New-Object System.Net.Mail.SmtpClient([string]$cfg.host, $sendPort)
+    $smtp.EnableSsl = $true
+    $smtp.Credentials = New-Object System.Net.NetworkCredential([string]$cfg.user, [string]$cfg.pass)
+    $smtp.Timeout = 15000
+    $mail = New-Object System.Net.Mail.MailMessage
+    $mail.From = New-Object System.Net.Mail.MailAddress([string]$cfg.user, [string]$cfg.fromName, [System.Text.Encoding]::UTF8)
+    foreach ($addr in ($To -split '[,;]+')) {
+        $a = $addr.Trim()
+        if ($a) { $mail.To.Add($a) }
+    }
+    if ($Cc) {
+        foreach ($addr in ($Cc -split '[,;]+')) {
+            $a = $addr.Trim()
+            if ($a -and $a -ne $To) { $mail.CC.Add($a) }
+        }
+    }
+    if ($cfg.ccSelf -and $cfg.user -and $cfg.user -ne $To) {
+        try { $mail.CC.Add([string]$cfg.user) } catch {}
+    }
+    $mail.Subject = $Subject
+    $mail.SubjectEncoding = [System.Text.Encoding]::UTF8
+    $mail.Body = $Body
+    $mail.BodyEncoding = [System.Text.Encoding]::UTF8
+    $mail.IsBodyHtml = $false
+    try {
+        $smtp.Send($mail)
+    } finally {
+        $mail.Dispose()
+        $smtp.Dispose()
+    }
+}
+
 $Listener = New-Object System.Net.HttpListener
 $Listener.Prefixes.Add("http://localhost:$Port/")
 try {
@@ -247,6 +369,7 @@ try {
                     versionName       = $ver.versionName
                     versionCode       = $ver.versionCode
                     supportsZipUpload = $true
+                    supportsAutoEmail = $true
                     startedAt         = $StartedAt
                     port              = $Port
                     host              = "127.0.0.1"
@@ -460,6 +583,96 @@ try {
                     folder   = "backups"
                     savedAt  = (Get-Date).ToUniversalTime().ToString("o")
                 }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "GET" -and $PathOnly -eq "/api/reminders/smtp-status") {
+                $cfg = Get-SmtpConfigRaw
+                $logs = @(Get-ReminderLogs)
+                if ($logs.Count -gt 60) { $logs = $logs[0..59] }
+                Send-Json $Res 200 @{ ok = $true; smtp = (Get-PublicSmtpConfig $cfg); logs = $logs }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/reminders/smtp-config") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) { Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }; continue }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") { Send-Json $Res 400 @{ error = "Missing required client header." }; continue }
+                $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                $parsed = ($reader.ReadToEnd() | ConvertFrom-Json); $reader.Close()
+                $cur = Get-SmtpConfigRaw
+                $pw = if ($parsed.clearPassword -eq $true) { "" } elseif ($parsed.pass) { ([string]$parsed.pass).Replace(" ", "") } else { [string]$cur.pass }
+                $next = @{
+                    enabled         = [bool]($parsed.enabled)
+                    autoSendDaily   = [bool]($parsed.autoSendDaily)
+                    dailyHour       = [Math]::Min(23, [Math]::Max(0, [int]$parsed.dailyHour))
+                    host            = if ($parsed.host) { ([string]$parsed.host).Trim() } else { [string]$cur.host }
+                    port            = if ($parsed.port) { [int]$parsed.port } else { [int]$cur.port }
+                    secure          = if ($null -ne $parsed.secure) { [bool]$parsed.secure } else { [bool]$cur.secure }
+                    user            = if ($null -ne $parsed.user) { ([string]$parsed.user).Trim() } else { [string]$cur.user }
+                    pass            = $pw
+                    fromName        = if ($parsed.fromName) { ([string]$parsed.fromName).Trim() } else { [string]$cur.fromName }
+                    ccSelf          = if ($null -ne $parsed.ccSelf) { [bool]$parsed.ccSelf } else { [bool]$cur.ccSelf }
+                    lastAutoRunDate = if ($parsed.lastAutoRunDate) { [string]$parsed.lastAutoRunDate } else { [string]$cur.lastAutoRunDate }
+                    updatedAt       = (Get-Date).ToUniversalTime().ToString("o")
+                }
+                if ($next.enabled -and (-not $next.host -or -not $next.user -or -not $next.pass)) {
+                    Send-Json $Res 400 @{ ok = $false; error = "SMTP host, sender email, and App Password are required." }; continue
+                }
+                ($next | ConvertTo-Json -Depth 6) | Set-Content -Path $SmtpConfigFile -Encoding UTF8
+                Send-Json $Res 200 @{ ok = $true; smtp = (Get-PublicSmtpConfig $next) }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/reminders/smtp-test") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) { Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }; continue }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") { Send-Json $Res 400 @{ error = "Missing required client header." }; continue }
+                $cfg = Get-SmtpConfigRaw
+                $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                $raw = $reader.ReadToEnd(); $reader.Close()
+                $parsed = if ($raw) { $raw | ConvertFrom-Json } else { $null }
+                $target = if ($parsed -and $parsed.to) { ([string]$parsed.to).Trim() } else { [string]$cfg.user }
+                try {
+                    Send-DotNetSmtpEmail $cfg $target "" "B Square Desktop - Test Payment Reminder Email" "Your SMTP configuration is working and ready to send automatic payment reminders."
+                    $logs = Add-ReminderLog "EMAIL" "TEST" "TEST" "Self Test" $target "AUTO" "SENT" ""
+                    Send-Json $Res 200 @{ ok = $true; message = "Test email sent successfully to $target!"; logs = $logs }
+                } catch {
+                    $logs = Add-ReminderLog "EMAIL" "TEST" "TEST" "Self Test" $target "AUTO" "FAILED" $_.Exception.Message
+                    Send-Json $Res 400 @{ ok = $false; error = $_.Exception.Message; logs = $logs }
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/reminders/send-email") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) { Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }; continue }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") { Send-Json $Res 400 @{ error = "Missing required client header." }; continue }
+                $cfg = Get-SmtpConfigRaw
+                $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                $parsed = ($reader.ReadToEnd() | ConvertFrom-Json); $reader.Close()
+                $to = ([string]$parsed.to).Trim()
+                $mode = if ($parsed.isAuto) { "AUTO" } else { "MANUAL" }
+                try {
+                    if (-not $cfg.enabled -or -not $cfg.user -or -not $cfg.pass) { throw "Configure SMTP (Gmail App Password) in the Reminders tab first." }
+                    Send-DotNetSmtpEmail $cfg $to ([string]$parsed.cc) ([string]$parsed.subject) ([string]$parsed.text)
+                    $logs = Add-ReminderLog "EMAIL" $mode ([string]$parsed.invoiceNumber) ([string]$parsed.clientName) $to ([string]$parsed.tone) "SENT" ""
+                    if ($parsed.markAutoRunDate) {
+                        $cfg.lastAutoRunDate = [string]$parsed.markAutoRunDate
+                        ($cfg | ConvertTo-Json -Depth 6) | Set-Content -Path $SmtpConfigFile -Encoding UTF8
+                    }
+                    Send-Json $Res 200 @{ ok = $true; smtp = (Get-PublicSmtpConfig $cfg); logs = $logs }
+                } catch {
+                    $logs = Add-ReminderLog "EMAIL" $mode ([string]$parsed.invoiceNumber) ([string]$parsed.clientName) $to ([string]$parsed.tone) "FAILED" $_.Exception.Message
+                    Send-Json $Res 400 @{ ok = $false; error = $_.Exception.Message; logs = $logs }
+                }
+                continue
+            }
+
+            if ($Req.HttpMethod -eq "POST" -and $PathOnly -eq "/api/reminders/log") {
+                if (-not (Test-AllowedLocalOrigin $Req.Headers["Origin"])) { Send-Json $Res 403 @{ error = "Cross-origin requests are not allowed." }; continue }
+                if ($Req.Headers["X-Requested-With"] -ne "BSquareDesktop") { Send-Json $Res 400 @{ error = "Missing required client header." }; continue }
+                $reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
+                $parsed = ($reader.ReadToEnd() | ConvertFrom-Json); $reader.Close()
+                $logs = Add-ReminderLog ([string]$parsed.channel) ([string]$parsed.mode) ([string]$parsed.invoiceNumber) ([string]$parsed.clientName) ([string]$parsed.recipient) ([string]$parsed.tone) ([string]$parsed.status) ([string]$parsed.error)
+                Send-Json $Res 200 @{ ok = $true; logs = $logs }
                 continue
             }
 

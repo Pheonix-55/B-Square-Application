@@ -50,6 +50,10 @@ import {
   undoPayment,
 } from './firebase-sync.js';
 import {
+  dispatchSingleInvoiceEmail,
+  logLocalReminderEvent,
+} from './reminders-tab.js';
+import {
   printClientLedgerDocument,
   printInvoiceDocument,
   printPaymentReceiptDocument,
@@ -724,21 +728,34 @@ export function openInvoiceDetailModal(ctx, invoice) {
             openWhatsAppWeb(client?.phone || '', msg);
             if (ctx.perms.canManageBilling && bal > 0 && invoice.status !== 'CANCELLED') {
               try { await logReminderSent(ctx.ownerUid, invoice, client?.email || invoice.clientEmail); } catch { /* noop */ }
+              const logs = await logLocalReminderEvent({
+                channel: 'WHATSAPP',
+                mode: 'MANUAL',
+                invoiceNumber: invoice.invoiceNumber,
+                clientName: invoice.clientName,
+                recipient: client?.phone || 'WhatsApp Picker',
+                tone: 'AUTO',
+                status: 'OPENED',
+              });
+              if (logs) ctx.state.reminderLogs = logs;
             }
           },
         }, bal > 0 ? 'WhatsApp Invoice / Reminder' : 'WhatsApp Invoice'),
         el('button', {
           className: 'btn btn-sm',
-          onClick: async () => {
-            const to = client?.email || invoice.clientEmail || '';
-            const subj = encodeURIComponent(`Invoice ${invoice.invoiceNumber} — ${ctx.state.firmProfile?.firmName || 'B Square and Associates'}`);
-            const bodyTxt = encodeURIComponent(buildInvoiceMessage(ctx.state.firmProfile, invoice, client, bal > 0 && isInvoiceOverdue(invoice)).replace(/\*/g, ''));
-            window.open(`mailto:${encodeURIComponent(to)}?subject=${subj}&body=${bodyTxt}`, '_self');
-            if (ctx.perms.canManageBilling && bal > 0 && invoice.status !== 'CANCELLED') {
-              try { await logReminderSent(ctx.ownerUid, invoice, to); } catch { /* noop */ }
+          onClick: async (ev) => {
+            const btn = ev.currentTarget;
+            try {
+              btn.disabled = true;
+              const res = await dispatchSingleInvoiceEmail(ctx, invoice, client, 'AUTO');
+              ctx.toast(res.method === 'SMTP' ? `Email sent directly to ${res.to}!` : `Opened email draft for ${res.to}.`);
+            } catch (err) {
+              ctx.toast(err.message || 'Could not email client.');
+            } finally {
+              btn.disabled = false;
             }
           },
-        }, 'Email Client'),
+        }, ctx.state.smtpConfig?.configured ? 'Email Client (Auto SMTP)' : 'Email Client'),
         invoice.status === 'DRAFT' && ctx.perms.canManageBilling
           ? el('button', {
               className: 'btn btn-gold btn-sm',

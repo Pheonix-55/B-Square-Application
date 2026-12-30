@@ -444,23 +444,115 @@ export function openWhatsAppWeb(phone, message) {
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-export function buildInvoiceMessage(firm, invoice, client, isReminder) {
+export const REMINDER_TONES = [
+  { value: 'AUTO', label: 'Auto (Smart)' },
+  { value: 'POLITE', label: 'Polite / Gentle' },
+  { value: 'FIRM', label: 'Firm / Overdue' },
+  { value: 'FINAL', label: 'Final Notice' },
+];
+
+export const SMTP_PRESETS = [
+  { value: 'gmail', label: 'Gmail (App Password)', host: 'smtp.gmail.com', port: 465, secure: true },
+  { value: 'zoho', label: 'Zoho Mail India', host: 'smtp.zoho.in', port: 465, secure: true },
+  { value: 'outlook', label: 'Outlook / Microsoft 365', host: 'smtp.office365.com', port: 587, secure: false },
+  { value: 'custom', label: 'Custom SMTP Server', host: '', port: 465, secure: true },
+];
+
+export function daysPastDueInvoice(invoice, today = todayIso()) {
+  const due = String(invoice?.dueDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return 0;
+  const [ty, tm, td] = today.split('-').map(Number);
+  const [dy, dm, dd] = due.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(dy, dm - 1, dd)) / 86400000);
+}
+
+export function nextReminderDateForInvoice(invoice) {
+  if (!invoice) return '';
+  if (invoice.status !== 'ISSUED' && invoice.status !== 'PARTIALLY_PAID') return '';
+  if (invoiceBalancePaise(invoice) <= 0 || invoice.reminderEnabled === false) return '';
+  const interval = Math.max(1, Math.min(30, Number(invoice.reminderIntervalDays || 7)));
+  if (invoice.lastReminderSentDate && invoice.lastReminderSentDate.length === 10) {
+    return addDaysIso(invoice.lastReminderSentDate, interval);
+  }
+  const anchor = invoice.initialEmailSentDate?.length === 10
+    ? invoice.initialEmailSentDate
+    : invoice.issueDate;
+  return addDaysIso(anchor, interval);
+}
+
+export function getInvoiceReminderBucket(invoice, today = todayIso()) {
+  if (!invoice) return 'NONE';
+  if (invoice.status !== 'ISSUED' && invoice.status !== 'PARTIALLY_PAID') return 'NONE';
+  if (invoiceBalancePaise(invoice) <= 0) return 'NONE';
+  if (invoice.reminderEnabled === false) return 'PAUSED';
+  const daysPast = daysPastDueInvoice(invoice, today);
+  if (daysPast > 0) return 'OVERDUE';
+  if (daysPast === 0) return 'DUE_TODAY';
+  if (daysPast >= -7) return 'UPCOMING';
+  return 'LATER';
+}
+
+export function isInvoiceReminderDueToday(invoice, today = todayIso()) {
+  if (!invoice) return false;
+  if (invoice.status !== 'ISSUED' && invoice.status !== 'PARTIALLY_PAID') return false;
+  if (invoiceBalancePaise(invoice) <= 0 || invoice.reminderEnabled === false) return false;
+  if (invoice.lastReminderSentDate === today) return false;
+  const due = String(invoice.dueDate || '').slice(0, 10);
+  if (due && due <= today) {
+    const nextDue = nextReminderDateForInvoice(invoice);
+    if (!invoice.lastReminderSentDate) return true;
+    return !nextDue || nextDue <= today;
+  }
+  return false;
+}
+
+export function resolveReminderTone(invoice, requestedTone = 'AUTO', today = todayIso()) {
+  if (requestedTone && requestedTone !== 'AUTO') return requestedTone;
+  const daysPast = daysPastDueInvoice(invoice, today);
+  const count = Number(invoice?.reminderCount || 0);
+  if (daysPast >= 15 || count >= 3) return 'FINAL';
+  if (daysPast > 0) return 'FIRM';
+  return 'POLITE';
+}
+
+export function buildInvoiceMessage(firm, invoice, client, isReminder, requestedTone = 'AUTO') {
   const firmName = firm?.firmName || 'B Square and Associates';
-  const greeting = client?.contactPerson || invoice.clientName;
+  const greeting = client?.contactPerson?.trim() || invoice.clientName;
   const bal = invoiceBalancePaise(invoice);
+  const reimbTotal = invoiceReimbursementPaise(invoice);
+  const daysPast = daysPastDueInvoice(invoice);
+  const tone = resolveReminderTone(invoice, requestedTone);
+  const nextNo = Number(invoice.reminderCount || 0) + 1;
+
+  let intro = `Greetings from *${firmName}*! Please find details of Invoice *${invoice.invoiceNumber}* dated ${formatDisplayDate(invoice.issueDate)}.`;
+  if (isReminder) {
+    if (tone === 'FINAL') {
+      intro = `Final payment reminder (#${nextNo}) from *${firmName}* — Invoice *${invoice.invoiceNumber}* (${formatDisplayDate(invoice.issueDate)}) is *${Math.max(daysPast, 0)} day(s) overdue*. Kindly clear this balance urgently.`;
+    } else if (tone === 'FIRM') {
+      intro = `Follow-up payment reminder (#${nextNo}) from *${firmName}* — Invoice *${invoice.invoiceNumber}* was due on ${formatDisplayDate(invoice.dueDate)} (*${Math.max(daysPast, 1)} day(s) overdue*).`;
+    } else if (daysPast === 0) {
+      intro = `Kind payment reminder (#${nextNo}) from *${firmName}* — Invoice *${invoice.invoiceNumber}* is *due today (${formatDisplayDate(invoice.dueDate)})*.`;
+    } else {
+      intro = `Friendly payment reminder (#${nextNo}) from *${firmName}* for Invoice *${invoice.invoiceNumber}* due on ${formatDisplayDate(invoice.dueDate)}.`;
+    }
+  }
+
   const lines = [
     `Dear ${greeting},`,
     '',
-    isReminder
-      ? `Kind payment reminder from *${firmName}* for Invoice *${invoice.invoiceNumber}* due on ${formatDisplayDate(invoice.dueDate)}.`
-      : `Greetings from *${firmName}*! Please find details of Invoice *${invoice.invoiceNumber}* dated ${formatDisplayDate(invoice.issueDate)}.`,
+    intro,
     '',
     `*Invoice No.:* ${invoice.invoiceNumber}`,
     `*Financial Year:* ${invoice.financialYear || currentFinancialYear()}`,
+    ...(reimbTotal > 0 ? [`*Reimbursements (Non-GST):* ${formatInr(reimbTotal)}`] : []),
     `*Invoice Total:* ${formatInr(invoice.grandTotalPaise)}`,
+    ...(Number(invoice.amountPaidPaise || 0) + Number(invoice.tdsDeductedPaise || 0) > 0
+      ? [`*Received / TDS Adjusted:* ${formatInr(Number(invoice.amountPaidPaise || 0) + Number(invoice.tdsDeductedPaise || 0))}`]
+      : []),
     ...(bal > 0 ? [`*Balance Payable:* ${formatInr(bal)}`, `*Due Date:* ${formatDisplayDate(invoice.dueDate)}`] : ['*Status:* Paid in Full']),
     ...(firm?.upiId && bal > 0 ? ['', `*UPI ID:* ${firm.upiId}`] : []),
     ...(firm?.bankName && bal > 0 ? [`*Bank:* ${firm.bankName} | A/c: ${firm.accountNo || ''} | IFSC: ${firm.ifscCode || ''}`] : []),
+    ...(isReminder && bal > 0 ? ['', 'Please share the UTR / payment screenshot once remitted so we can update our records and stop further reminders.'] : []),
     '',
     'Regards,',
     resolvedSignatory(firm),
@@ -468,6 +560,95 @@ export function buildInvoiceMessage(firm, invoice, client, isReminder) {
     `Email: ${resolvedHeaderEmail(firm)}`,
   ];
   return lines.join('\n');
+}
+
+export function buildReminderEmailPayload(firm, invoice, client, requestedTone = 'AUTO') {
+  const firmName = firm?.firmName || 'B Square and Associates';
+  const signatory = resolvedSignatory(firm);
+  const supportEmail = resolvedHeaderEmail(firm);
+  const to = String(client?.email || invoice?.clientEmail || '').trim();
+  const greeting = client?.contactPerson?.trim() || invoice.clientName;
+  const bal = invoiceBalancePaise(invoice);
+  const reimbTotal = invoiceReimbursementPaise(invoice);
+  const feeTotal = invoiceFeeRevenuePaise(invoice);
+  const settled = Number(invoice.amountPaidPaise || 0) + Number(invoice.tdsDeductedPaise || 0);
+  const daysPast = daysPastDueInvoice(invoice);
+  const tone = resolveReminderTone(invoice, requestedTone);
+  const nextNo = Number(invoice.reminderCount || 0) + 1;
+
+  let subject;
+  let opening;
+  if (tone === 'FINAL') {
+    subject = `Final Payment Notice #${nextNo}: Invoice ${invoice.invoiceNumber} — ${formatInr(bal)} (${Math.max(daysPast, 0)} days overdue)`;
+    opening = `This is our final follow-up reminder (#${nextNo}) regarding Invoice ${invoice.invoiceNumber} dated ${formatDisplayDate(invoice.issueDate)}, which remains unpaid ${Math.max(daysPast, 0)} day(s) past its due date of ${formatDisplayDate(invoice.dueDate)}. Kindly treat this matter as urgent and arrange settlement today.`;
+  } else if (tone === 'FIRM') {
+    subject = `Payment Reminder #${nextNo} (Overdue ${Math.max(daysPast, 1)}d): Invoice ${invoice.invoiceNumber} — ${formatInr(bal)}`;
+    opening = `This is a follow-up reminder (#${nextNo}) regarding Invoice ${invoice.invoiceNumber} dated ${formatDisplayDate(invoice.issueDate)}, which was due on ${formatDisplayDate(invoice.dueDate)} (${Math.max(daysPast, 1)} day(s) overdue).`;
+  } else if (daysPast === 0) {
+    subject = `Payment Reminder #${nextNo} (Due Today): Invoice ${invoice.invoiceNumber} — ${formatInr(bal)}`;
+    opening = `This is a kind reminder (#${nextNo}) that Invoice ${invoice.invoiceNumber} dated ${formatDisplayDate(invoice.issueDate)} is due for payment today (${formatDisplayDate(invoice.dueDate)}).`;
+  } else {
+    subject = `Gentle Payment Reminder #${nextNo}: Invoice ${invoice.invoiceNumber} — ${formatInr(bal)} Due ${formatDisplayDate(invoice.dueDate)}`;
+    opening = `This is a gentle reminder (#${nextNo}) regarding Invoice ${invoice.invoiceNumber} dated ${formatDisplayDate(invoice.issueDate)}, due on ${formatDisplayDate(invoice.dueDate)}.`;
+  }
+
+  const lines = [
+    `Dear ${greeting},`,
+    '',
+    opening,
+    '',
+    'Invoice Summary:',
+    `• Invoice No.: ${invoice.invoiceNumber}`,
+    `• Financial Year: ${invoice.financialYear || currentFinancialYear()}`,
+    `• Issue Date: ${formatDisplayDate(invoice.issueDate)}`,
+    `• Due Date: ${formatDisplayDate(invoice.dueDate)}`,
+    ...(reimbTotal > 0
+      ? [
+          `• Professional Fees: ${formatInr(feeTotal)}`,
+          `• Reimbursements (Non-GST): ${formatInr(reimbTotal)}`,
+        ]
+      : []),
+    `• Grand Total: ${formatInr(invoice.grandTotalPaise)}`,
+    ...(settled > 0 ? [`• Received / TDS Adjusted: ${formatInr(settled)}`] : []),
+    `• Balance Payable: ${formatInr(bal)}`,
+  ];
+
+  const items = Array.isArray(invoice.items) ? invoice.items : [];
+  if (items.length) {
+    lines.push('', 'Services Billed:');
+    items.forEach((it, idx) => {
+      const p = it.period ? ` (${it.period})` : '';
+      lines.push(`  ${idx + 1}. ${it.description || 'Professional Service'}${p} — ${formatInr(it.totalPaise || 0)}`);
+    });
+  }
+
+  const bankLines = [];
+  if (firm?.bankName) bankLines.push(`Bank: ${firm.bankName}`);
+  if (firm?.accountNo) bankLines.push(`Account No.: ${firm.accountNo}`);
+  if (firm?.ifscCode) bankLines.push(`IFSC Code: ${firm.ifscCode}`);
+  if (firm?.upiId) bankLines.push(`UPI ID: ${firm.upiId}`);
+  if (bankLines.length && bal > 0) {
+    lines.push('', 'Payment / Remittance Details:', ...bankLines);
+  }
+
+  lines.push(
+    '',
+    'Kindly share the UTR / payment reference once paid so we can issue your receipt and stop further reminders. If you have already remitted this amount, please disregard this reminder and reply with the remittance details.',
+    '',
+    'Regards,',
+    signatory,
+    firmName,
+    firm?.phone ? `Ph: ${firm.phone} | Email: ${supportEmail}` : `Email: ${supportEmail}`
+  );
+
+  return {
+    to,
+    cc: supportEmail,
+    subject,
+    body: lines.join('\n'),
+    toneUsed: tone,
+    daysPast,
+  };
 }
 
 export function downloadCsv(filename, headers, rows) {

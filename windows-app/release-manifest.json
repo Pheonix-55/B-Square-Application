@@ -1,12 +1,12 @@
 {
   "app": "B Square and Associates",
   "channel": "stable",
-  "versionName": "1.2.8",
-  "versionCode": 12,
-  "releasedAt": "2026-12-29T12:55:00Z",
-  "releaseNotes": "Added Undo Payment option on both Android and Windows so Admin and Accountant users can safely reverse mistakenly recorded payments, restore invoice balance and status, and resume reminders.",
+  "versionName": "1.2.9",
+  "versionCode": 13,
+  "releasedAt": "2026-12-29T21:10:00Z",
+  "releaseNotes": "Added dedicated WhatsApp & Email Reminders Center on Windows with overdue/upcoming queue, smart tone presets (Polite, Firm, Final Notice), Pause/Resume, Copy Message, and free local SMTP auto-email (Gmail App Password) with daily scheduler and dispatch log.",
   "packageFile": "BSquare-Windows-App.zip",
   "downloadUrl": "BSquare-Windows-App.zip",
-  "sizeBytes": 173124,
-  "sha256": "87d83d3b2fdbd1e6289067c329465007ce8f9360b6f9b429a0216d59e48db0cc"
+  "sizeBytes": 191022,
+  "sha256": "49e245074920d2ccedbb13d0ff56748d8edfcb109f301c79415e00e1f73da08c"
 }

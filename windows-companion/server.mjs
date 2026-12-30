@@ -11,6 +11,14 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  appendReminderLog,
+  readReminderLog,
+  readSmtpConfig,
+  saveSmtpConfig,
+  sendSmtpEmail,
+  toPublicSmtpConfig,
+} from './smtp-mailer.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -608,6 +616,152 @@ function handleUploadUpdateZip(req, res) {
   });
 }
 
+function handleGetSmtpStatus(res) {
+  return sendJson(res, 200, {
+    ok: true,
+    smtp: toPublicSmtpConfig(readSmtpConfig()),
+    logs: readReminderLog().slice(0, 60),
+  });
+}
+
+function handleSaveSmtpConfig(req, res) {
+  if (!guardLocalMutation(req, res)) return;
+  readJsonBody(req, res, 32 * 1024, (body) => {
+    try {
+      const saved = saveSmtpConfig(body || {});
+      return sendJson(res, 200, { ok: true, smtp: toPublicSmtpConfig(saved) });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err?.message || 'Could not save SMTP settings.' });
+    }
+  });
+}
+
+function handleTestSmtpEmail(req, res) {
+  if (!guardLocalMutation(req, res)) return;
+  readJsonBody(req, res, 32 * 1024, async (body) => {
+    try {
+      const cfg = readSmtpConfig();
+      const target = String(body?.to || cfg.user || '').trim();
+      if (!target) {
+        return sendJson(res, 400, { ok: false, error: 'Enter your sender email address first.' });
+      }
+      const subject = 'B Square Desktop — Test Payment Reminder Email';
+      const text = [
+        'Hello,',
+        '',
+        'This is a test email from your B Square and Associates Windows Connected Billing Console.',
+        'Your SMTP configuration is working properly and ready to send automatic client payment reminders!',
+        '',
+        `Sent At: ${new Date().toLocaleString()}`,
+        `SMTP Server: ${cfg.host}:${cfg.port} (${cfg.secure ? 'SSL/TLS' : 'STARTTLS'})`,
+      ].join('\n');
+      const result = await sendSmtpEmail({ to: target, cc: '', subject, text, config: cfg });
+      appendReminderLog({
+        channel: 'EMAIL',
+        mode: 'TEST',
+        invoiceNumber: 'TEST',
+        clientName: 'Self Test',
+        recipient: target,
+        tone: 'AUTO',
+        status: 'SENT',
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        message: `Test email sent successfully to ${target}!`,
+        accepted: result.accepted,
+        logs: readReminderLog().slice(0, 60),
+      });
+    } catch (err) {
+      const msg = err?.message || 'Test email failed.';
+      appendReminderLog({
+        channel: 'EMAIL',
+        mode: 'TEST',
+        invoiceNumber: 'TEST',
+        clientName: 'Self Test',
+        recipient: String(body?.to || ''),
+        tone: 'AUTO',
+        status: 'FAILED',
+        error: msg,
+      });
+      return sendJson(res, 400, { ok: false, error: msg, logs: readReminderLog().slice(0, 60) });
+    }
+  });
+}
+
+function handleSendReminderEmail(req, res) {
+  if (!guardLocalMutation(req, res)) return;
+  readJsonBody(req, res, 64 * 1024, async (body) => {
+    const invoiceNumber = String(body?.invoiceNumber || '').trim().slice(0, 60);
+    const clientName = String(body?.clientName || '').trim().slice(0, 150);
+    const to = String(body?.to || '').trim();
+    const cc = String(body?.cc || '').trim();
+    const subject = String(body?.subject || '').trim().slice(0, 220);
+    const text = String(body?.text || '').trim().slice(0, 12000);
+    const tone = String(body?.tone || 'AUTO').trim().slice(0, 20);
+    const mode = body?.isAuto ? 'AUTO' : 'MANUAL';
+
+    if (!to || !subject || !text) {
+      return sendJson(res, 400, { ok: false, error: 'Recipient email, subject, and message are required.' });
+    }
+
+    try {
+      const cfg = readSmtpConfig();
+      if (!cfg.enabled || !cfg.user || !cfg.pass) {
+        return sendJson(res, 400, { ok: false, error: 'Enable and configure SMTP (Gmail App Password) in the Reminders tab first.' });
+      }
+      const result = await sendSmtpEmail({ to, cc, subject, text, config: cfg });
+      const logs = appendReminderLog({
+        channel: 'EMAIL',
+        mode,
+        invoiceNumber,
+        clientName,
+        recipient: to,
+        tone,
+        status: 'SENT',
+      });
+      if (body?.markAutoRunDate) {
+        saveSmtpConfig({ lastAutoRunDate: String(body.markAutoRunDate).slice(0, 10) });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        accepted: result.accepted,
+        smtp: toPublicSmtpConfig(readSmtpConfig()),
+        logs: logs.slice(0, 60),
+      });
+    } catch (err) {
+      const msg = err?.message || 'Failed to send reminder email.';
+      const logs = appendReminderLog({
+        channel: 'EMAIL',
+        mode,
+        invoiceNumber,
+        clientName,
+        recipient: to,
+        tone,
+        status: 'FAILED',
+        error: msg,
+      });
+      return sendJson(res, 400, { ok: false, error: msg, logs: logs.slice(0, 60) });
+    }
+  });
+}
+
+function handleLogLocalReminder(req, res) {
+  if (!guardLocalMutation(req, res)) return;
+  readJsonBody(req, res, 16 * 1024, (body) => {
+    const logs = appendReminderLog({
+      channel: String(body?.channel || 'WHATSAPP').slice(0, 20),
+      mode: String(body?.mode || 'MANUAL').slice(0, 20),
+      invoiceNumber: String(body?.invoiceNumber || '').slice(0, 60),
+      clientName: String(body?.clientName || '').slice(0, 150),
+      recipient: String(body?.recipient || '').slice(0, 150),
+      tone: String(body?.tone || 'AUTO').slice(0, 20),
+      status: String(body?.status || 'OPENED').slice(0, 20),
+      error: String(body?.error || '').slice(0, 200),
+    });
+    return sendJson(res, 200, { ok: true, logs: logs.slice(0, 60) });
+  });
+}
+
 function serveStaticFile(reqPath, res) {
   let cleanPath;
   try {
@@ -660,6 +814,7 @@ const server = http.createServer((req, res) => {
       versionName: appVersion.versionName,
       versionCode: appVersion.versionCode,
       supportsZipUpload: true,
+      supportsAutoEmail: true,
       startedAt: STARTED_AT,
       port: PORT,
       host: HOST,
@@ -713,6 +868,26 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'POST' && urlPath === '/api/export-backup') {
     return handleSaveBackup(req, res);
+  }
+
+  if (req.method === 'GET' && urlPath === '/api/reminders/smtp-status') {
+    return handleGetSmtpStatus(res);
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/reminders/smtp-config') {
+    return handleSaveSmtpConfig(req, res);
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/reminders/smtp-test') {
+    return handleTestSmtpEmail(req, res);
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/reminders/send-email') {
+    return handleSendReminderEmail(req, res);
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/reminders/log') {
+    return handleLogLocalReminder(req, res);
   }
 
   if (req.method === 'GET' || req.method === 'HEAD') {

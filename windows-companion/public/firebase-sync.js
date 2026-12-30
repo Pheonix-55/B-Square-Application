@@ -590,6 +590,15 @@ export async function logReminderSent(ownerUid, invoice, clientEmail = '') {
   });
 }
 
+export async function setInvoiceReminderConfig(ownerUid, invoice, { reminderEnabled, reminderIntervalDays } = {}) {
+  if (!invoice?.id) throw new Error('Missing invoice ID.');
+  await updateDoc(doc(db, 'users', ownerUid, 'invoices', invoice.id), {
+    reminderEnabled: reminderEnabled !== undefined ? Boolean(reminderEnabled) : Boolean(invoice.reminderEnabled !== false),
+    reminderIntervalDays: Math.max(1, Math.min(30, Math.round(Number(reminderIntervalDays ?? invoice.reminderIntervalDays ?? 7)))),
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function saveExpense(ownerUid, user, form, existing = null) {
   const amount = Math.max(0, Math.round(Number(form.amountPaise || 0)));
   const gst = Math.min(amount, Math.max(0, Math.round(Number(form.gstPaise || 0))));

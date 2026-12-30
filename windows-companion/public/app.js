@@ -49,6 +49,12 @@ import {
   openRetainerModal,
   openTeamMemberModal,
 } from './modals.js';
+import {
+  fetchSmtpStatus,
+  logLocalReminderEvent,
+  renderRemindersTab,
+  runAutoDailyEmailCheck,
+} from './reminders-tab.js';
 
 const appState = {
   bootError: null,
@@ -72,8 +78,16 @@ const appState = {
   clientSearch: '',
   expStatus: 'ALL',
   teamRoleFilter: 'ALL',
+  remFilter: 'ALL_DUE',
+  remTone: 'AUTO',
+  smtpConfig: null,
+  smtpDraft: null,
+  reminderLogs: [],
+  showSmtpSetup: false,
+  sendingBulkReminders: false,
+  autoEmailCheckedSession: false,
   unsubscribe: null,
-  appVersion: { versionName: '1.2.8', versionCode: 12, releasedAt: '', releaseNotes: '' },
+  appVersion: { versionName: '1.2.9', versionCode: 13, releasedAt: '', releaseNotes: '' },
   updateConfig: { manifestUrl: '', autoUpdate: true, lastCheckedAt: '' },
   updateCheck: null,
   checkingUpdate: false,
@@ -594,7 +608,7 @@ function renderOverviewTab(ctx) {
       ? el('div', { className: 'card' },
           el('div', { className: 'card-header' },
             el('h3', { className: 'card-title' }, `PAYMENT REMINDERS DUE (${dueReminders.length})`),
-            el('span', { className: 'muted', style: { fontSize: '12px' } }, 'Send WhatsApp Web or Email reminder directly')
+            el('button', { className: 'btn btn-gold btn-sm', onClick: () => switchTab('reminders') }, 'Open Reminder Center')
           ),
           el('div', { className: 'table-wrap' },
             el('table', {},
@@ -624,6 +638,16 @@ function renderOverviewTab(ctx) {
                             if (ctx.perms.canManageBilling) {
                               try { await logReminderSent(ctx.ownerUid, inv, client?.email || inv.clientEmail); } catch { /* noop */ }
                             }
+                            const logs = await logLocalReminderEvent({
+                              channel: 'WHATSAPP',
+                              mode: 'MANUAL',
+                              invoiceNumber: inv.invoiceNumber,
+                              clientName: inv.clientName,
+                              recipient: client?.phone || 'WhatsApp Picker',
+                              tone: 'AUTO',
+                              status: 'OPENED',
+                            });
+                            if (logs) appState.reminderLogs = logs;
                           },
                         }, 'WhatsApp'),
                         el('button', {
@@ -1626,6 +1650,9 @@ function selectWorkspace(ws) {
       appState[key] = items;
       appState.lastSyncAt = new Date();
       renderApp();
+      if (key === 'invoices' || key === 'clients') {
+        setTimeout(() => runAutoDailyEmailCheck(getContext(), renderApp), 1200);
+      }
     },
     onError: (err) => {
       showToast(`Sync notice: ${err.message || 'Check permissions'}`);
@@ -1672,12 +1699,14 @@ function renderApp() {
 
   const ctx = getContext();
   const dueRet = getDueRetainers().length;
+  const dueRem = getDueReminders().length;
   const pendingExp = appState.expenses.filter((e) => e.status === 'PENDING').length;
   const totalUsersCount = 1 + appState.teamMembers.length;
 
   const navItems = [
     { id: 'overview', label: 'Overview' },
     { id: 'invoices', label: 'Invoices', badge: appState.invoices.length },
+    { id: 'reminders', label: 'Reminders', badge: dueRem || null },
     { id: 'clients', label: 'Clients & Ledgers', badge: appState.clients.length },
     { id: 'expenses', label: 'Expenses', badge: pendingExp || null },
     { id: 'retainers', label: 'Retainers', badge: dueRet || null },
@@ -1689,6 +1718,7 @@ function renderApp() {
   const titles = {
     overview: ['Executive Overview', 'Live two-way cloud sync with your B Square Android app'],
     invoices: ['Invoices & Payments', 'Create bills, record partial payments & TDS, print A4 PDFs'],
+    reminders: ['WhatsApp & Email Payment Reminders', 'Smart overdue queue, one-click WhatsApp Web & automatic local SMTP emails'],
     clients: ['Clients & Account Ledgers', 'Manage client records and print running Dr/Cr statements'],
     expenses: ['Expenses & Approvals', 'Log practice disbursements and process Admin approvals'],
     retainers: ['Recurring Retainers', 'One-click monthly, quarterly, and annual retainer billing'],
@@ -1699,6 +1729,7 @@ function renderApp() {
 
   let bodyView;
   if (appState.tab === 'invoices') bodyView = renderInvoicesTab(ctx);
+  else if (appState.tab === 'reminders') bodyView = renderRemindersTab(ctx, { renderApp, openInvoiceDetailModal });
   else if (appState.tab === 'clients') bodyView = renderClientsTab(ctx);
   else if (appState.tab === 'expenses') bodyView = renderExpensesTab(ctx);
   else if (appState.tab === 'retainers') bodyView = renderRetainersTab(ctx);
@@ -1756,7 +1787,7 @@ function renderApp() {
             ctx.perms.summary
           ),
           el('div', { className: 'mono', style: { fontSize: '10px', opacity: '0.7', marginTop: '4px' } },
-            `v${appState.appVersion?.versionName || '1.2.8'} (Build ${appState.appVersion?.versionCode || 12})`
+            `v${appState.appVersion?.versionName || '1.2.9'} (Build ${appState.appVersion?.versionCode || 13})`
           ),
           el('button', {
             className: 'btn btn-sm',
@@ -1853,6 +1884,13 @@ async function boot() {
     }
     appState.ready = true;
     checkForAppUpdates(true);
+    fetchSmtpStatus().then((data) => {
+      if (data) {
+        appState.smtpConfig = data.smtp;
+        appState.reminderLogs = data.logs || [];
+        renderApp();
+      }
+    }).catch(() => {});
     watchAuthState(async (user) => {
       if (appState.unsubscribe) {
         appState.unsubscribe();
